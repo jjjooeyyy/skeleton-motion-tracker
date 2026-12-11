@@ -128,3 +128,11 @@ with a preferred transform is read unrotated and the tool warns about it.
 - [Applications](docs/APPLICATIONS.md): where the tracker can be applied and
   what each use still needs.
 
+## Tests
+
+One local command configures CMake, runs CTest, then runs the Swift package tests:
+
+```sh
+cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure && swift test
+```
+

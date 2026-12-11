@@ -1,0 +1,17 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build
+        run: cmake -S . -B build && cmake --build build
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Swift test
+        run: swift test
