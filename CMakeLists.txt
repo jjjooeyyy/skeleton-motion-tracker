@@ -11,3 +11,7 @@ target_link_libraries(tracker-replay PRIVATE tracker-core)
 enable_testing()
 add_test(NAME tracker-replay
          COMMAND tracker-replay "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TrackerTests/replay.txt")
+
+add_executable(tracker-synthetic Tests/SyntheticBaseline.cpp)
+target_link_libraries(tracker-synthetic PRIVATE tracker-core)
+add_test(NAME tracker-synthetic COMMAND tracker-synthetic)
