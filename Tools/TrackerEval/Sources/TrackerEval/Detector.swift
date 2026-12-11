@@ -1,0 +1,198 @@
+import AVFoundation
+import CoreVideo
+import Foundation
+import Vision
+
+struct DetectionOptions {
+    var viewport: (width: Double, height: Double)?
+    var stride = 1
+    var maxFrames: Int?
+    var start: Double?
+    var duration: Double?
+}
+
+struct DetectionResult {
+    var ticks: [FixtureTick]
+    var videoWidth: Double
+    var videoHeight: Double
+    var nominalFrameRate: Double
+    var framesRead: Int
+    var detectionMs: [Double]
+    var detectionCounts: [Int]
+    var transformIsIdentity: Bool
+    var warnings: [String]
+}
+
+struct DetectSidecar: Codable {
+    var tool: String
+    var video: String
+    var videoWidth: Double
+    var videoHeight: Double
+    var nominalFrameRate: Double
+    var framesRead: Int
+    var processedFrames: Int
+    var detector: String
+    var groundTruth: String
+    var viewportWidth: Double
+    var viewportHeight: Double
+    var mirror: Int
+    var transformIsIdentity: Bool
+    var perFrameDetectionMs: [Double]
+    var perFrameDetectionCount: [Int]
+    var warnings: [String]
+}
+
+struct DetectorError: Error, CustomStringConvertible {
+    let description: String
+    init(_ message: String) { description = message }
+}
+
+enum Detector {
+    static let detectorName = "VNDetectHumanBodyPoseRequest"
+
+    // Vision landmark names are side-relative like the tracker IDs.
+    static let visionToTracker: [VNHumanBodyPoseObservation.JointName: Int] = [
+        VNHumanBodyPoseObservation.JointName.leftShoulder: 0,
+        VNHumanBodyPoseObservation.JointName.leftElbow: 1,
+        VNHumanBodyPoseObservation.JointName.leftWrist: 2,
+        VNHumanBodyPoseObservation.JointName.leftHip: 3,
+        VNHumanBodyPoseObservation.JointName.leftKnee: 4,
+        VNHumanBodyPoseObservation.JointName.leftAnkle: 5,
+        VNHumanBodyPoseObservation.JointName.rightShoulder: 6,
+        VNHumanBodyPoseObservation.JointName.rightElbow: 7,
+        VNHumanBodyPoseObservation.JointName.rightWrist: 8,
+        VNHumanBodyPoseObservation.JointName.rightHip: 9,
+        VNHumanBodyPoseObservation.JointName.rightKnee: 10,
+        VNHumanBodyPoseObservation.JointName.rightAnkle: 11,
+        VNHumanBodyPoseObservation.JointName.nose: 12,
+        VNHumanBodyPoseObservation.JointName.neck: 13,
+        VNHumanBodyPoseObservation.JointName.root: 14,
+        VNHumanBodyPoseObservation.JointName.leftEye: 15,
+        VNHumanBodyPoseObservation.JointName.rightEye: 16,
+        VNHumanBodyPoseObservation.JointName.leftEar: 17,
+        VNHumanBodyPoseObservation.JointName.rightEar: 18
+    ]
+
+    static func detect(video url: URL, options: DetectionOptions) async throws -> DetectionResult {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw DetectorError("no video track in \(url.path)")
+        }
+
+        var warnings: [String] = []
+        let transform = try await track.load(.preferredTransform)
+        let nominalFrameRate = Double(try await track.load(.nominalFrameRate))
+        let transformIsIdentity = transform == CGAffineTransform.identity
+        if !transformIsIdentity {
+            warnings.append("the video track carries a preferred transform; frames are read "
+                            + "unrotated, so detections may be sideways or missing")
+        }
+
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+        ])
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        guard reader.startReading() else {
+            throw DetectorError("cannot read \(url.path): "
+                                + (reader.error?.localizedDescription ?? "unknown error"))
+        }
+
+        let request = VNDetectHumanBodyPoseRequest()
+        let stride = max(1, options.stride)
+        var ticks: [FixtureTick] = []
+        var detectionMs: [Double] = []
+        var detectionCounts: [Int] = []
+        var decoded = 0
+        var imageSize: (width: Double, height: Double)?
+
+        while reader.status == .reading, let sample = output.copyNextSampleBuffer() {
+            decoded += 1
+            let seconds = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            if let start = options.start, seconds < start { continue }
+            if let start = options.start, let duration = options.duration,
+               seconds > start + duration { break }
+            if (decoded - 1) % stride != 0 { continue }
+            guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+
+            let width = Double(CVPixelBufferGetWidth(pixelBuffer))
+            let height = Double(CVPixelBufferGetHeight(pixelBuffer))
+            if imageSize == nil { imageSize = (width, height) }
+            let viewport = options.viewport ?? (width, height)
+
+            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+            let started = DispatchTime.now()
+            var observations: [VNHumanBodyPoseObservation] = []
+            do {
+                try handler.perform([request])
+                observations = request.results ?? []
+            } catch {
+                warnings.append("detection failed at \(seconds)s: \(error.localizedDescription)")
+            }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+
+            var frames: [FixtureFrame] = []
+            for observation in observations {
+                var joints: [FixtureJoint] = []
+                if let points = try? observation.recognizedPoints(.all) {
+                    for (key, point) in points {
+                        guard let id = visionToTracker[key], point.confidence > 0 else { continue }
+                        // Vision reports normalized points with the origin at the bottom left.
+                        joints.append(FixtureJoint(id: id,
+                                                   x: Double(point.location.x),
+                                                   y: 1 - Double(point.location.y),
+                                                   confidence: point.confidence))
+                    }
+                }
+                joints.sort { $0.id < $1.id }
+                frames.append(FixtureFrame(width: width, height: height,
+                                           timestamp: seconds, joints: joints))
+            }
+
+            // No ground truth exists for a detected clip, so the expectation slot stays -1.
+            ticks.append(FixtureTick(now: seconds, viewportWidth: viewport.width,
+                                     viewportHeight: viewport.height, mirror: 0,
+                                     expectedIndex: -1, frames: frames))
+            detectionMs.append(elapsed)
+            detectionCounts.append(frames.count)
+            if let maxFrames = options.maxFrames, ticks.count >= maxFrames { break }
+        }
+
+        if reader.status == .failed {
+            throw DetectorError("reading \(url.path) failed: "
+                                + (reader.error?.localizedDescription ?? "unknown error"))
+        }
+        guard let size = imageSize, !ticks.isEmpty else {
+            throw DetectorError("no video frames decoded from \(url.path)")
+        }
+
+        return DetectionResult(ticks: ticks, videoWidth: size.width, videoHeight: size.height,
+                               nominalFrameRate: nominalFrameRate,
+                               framesRead: decoded, detectionMs: detectionMs,
+                               detectionCounts: detectionCounts,
+                               transformIsIdentity: transformIsIdentity, warnings: warnings)
+    }
+
+    static func sidecar(for result: DetectionResult, video: URL) -> DetectSidecar {
+        let viewport = result.ticks[0]
+        return DetectSidecar(
+            tool: "tracker-eval detect",
+            video: video.path,
+            videoWidth: result.videoWidth,
+            videoHeight: result.videoHeight,
+            nominalFrameRate: result.nominalFrameRate,
+            framesRead: result.framesRead,
+            processedFrames: result.ticks.count,
+            detector: detectorName,
+            groundTruth: "none",
+            viewportWidth: viewport.viewportWidth,
+            viewportHeight: viewport.viewportHeight,
+            mirror: viewport.mirror,
+            transformIsIdentity: result.transformIsIdentity,
+            perFrameDetectionMs: result.detectionMs,
+            perFrameDetectionCount: result.detectionCounts,
+            warnings: result.warnings
+        )
+    }
+}

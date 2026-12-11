@@ -3,7 +3,10 @@ import PackageDescription
 
 let package = Package(
     name: "SkeletonMotionTracker",
-    products: [.library(name: "SkeletonMotionTracker", targets: ["SkeletonMotionTracker"])],
+    products: [
+        .library(name: "SkeletonMotionTracker", targets: ["SkeletonMotionTracker"]),
+        .library(name: "TrackerCore", targets: ["TrackerCore"])
+    ],
     targets: [
         .target(name: "TrackerCore"),
         .target(name: "SkeletonMotionTracker", dependencies: ["TrackerCore"]),
