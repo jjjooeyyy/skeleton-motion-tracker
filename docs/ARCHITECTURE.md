@@ -31,7 +31,7 @@ wrapper imports only the core (`Tracker.swift:1`).
   interior (`TrackerCore.h:31-33`).
 - `STLock` is the whole tracker state: the previously selected frame, the joint
   mask that was matched, the last time usable geometry was seen and whether
-  that time exists (`TrackerCore.h:35-40`).
+  that time exists (`TrackerCore.h:35-43`).
 
 Joint IDs are side-relative: six left landmarks (shoulder, elbow, wrist, hip,
 knee, ankle), the same six on the right, then nose, neck, root, left eye, right
@@ -85,8 +85,8 @@ repo):
 ## Core state machine
 
 The core persists two states only: the lock is empty or the lock is held
-(`lock->matchedJoints != 0`, `TrackerCore.cpp:127`). "Acquiring" is not a stored
-state; it is the unlocked branch of a call (`TrackerCore.cpp:147-148`).
+(`lock->matchedJoints != 0`, `TrackerCore.cpp:208`). "Acquiring" is not a stored
+state; it is the unlocked branch of a call (`TrackerCore.cpp:235-236`).
 
 ```mermaid
 stateDiagram-v2
@@ -95,68 +95,75 @@ stateDiagram-v2
     Unlocked --> Locked: best acquisition score is finite (returns index)
     Locked --> Locked: match selected and usable (refreshes lastUsableAt)
     Locked --> Locked: withheld, ambiguous or no match (returns -1, lock kept)
-    Locked --> Cleared: now minus lastUsableAt reaches 0.75 (lock zeroed, returns -1)
-    Cleared --> Unlocked: next call starts acquisition
+    Locked --> Cleared: now minus lastUsableAt reaches the active grace (lock zeroed)
+    Cleared --> Locked: the same call acquires a body
+    Cleared --> Unlocked: the same call has nothing to acquire
 ```
 
-Order of operations inside `st_select` (`TrackerCore.cpp:112-168`):
+Order of operations inside `st_select` (`TrackerCore.cpp:194-256`):
 
-1. **Grace check first.** If a usable time exists and `now - lastUsableAt >=
-   0.75`, the lock is zeroed and `-1` is returned before anything else is
-   validated (`TrackerCore.cpp:115-118`). An empty detection list still clears
-   the lock.
+1. **Grace check first.** If a usable time exists and `now - lastUsableAt`
+   reaches the active grace, the lock is zeroed and the call continues
+   (`TrackerCore.cpp:197-198`). An empty detection list still ends as `-1`.
+   A body on that tick can be acquired in the same call.
 2. **Argument guard.** Empty required landmarks, a zero-sized crop or a
-   non-finite `now` return `-1` without touching the lock
-   (`TrackerCore.cpp:119`). A required landmark ID of 6 or more also returns
-   `-1` (`TrackerCore.cpp:123`).
-3. **Matching mask.** `torso` (left and right shoulder and hip) plus both sides
-   of every required landmark (`TrackerCore.cpp:121-125`).
+   non-finite `now` return `-1` (`TrackerCore.cpp:200`). A required landmark
+   ID of 6 or more also returns `-1` (`TrackerCore.cpp:205`). An expired lock
+   has already been cleared.
+3. **Matching mask.** All twelve body landmarks, both sides
+   (`TrackerCore.cpp:202-203`).
 4. **Per-frame visibility.** A sample counts when its confidence is at least
    0.30 and it lies inside the half-open interior
-   (`TrackerCore.cpp:104-108`). Bounds are accumulated in crop-normalized
-   coordinates (`TrackerCore.cpp:143`).
+   (`TrackerCore.cpp:183-186`). Bounds are accumulated in crop-normalized
+   coordinates (`TrackerCore.cpp:224`).
 5. **Candidate test.** A frame is a candidate when at least two matching joints
-   are visible (`TrackerCore.cpp:145-146`).
-6. **Cost.** Unlocked uses the negated acquisition score; locked uses the match
-   cost (`TrackerCore.cpp:147-148`).
+   are visible (`TrackerCore.cpp:227`).
+6. **Cost.** Unlocked uses the negated acquisition score, with a partial body
+   ranked behind any complete required side. Locked uses the match cost
+   (`TrackerCore.cpp:235-236`).
 7. **Ambiguity.** While locked, a selection is withheld when the runner-up cost
-   is less than 0.12 above the best cost (`TrackerCore.cpp:160`). The lock is
+   is less than 0.12 above the best cost (`TrackerCore.cpp:248`). The lock is
    kept and the grace timer is not refreshed.
 8. **Commit.** The lock stores the selected frame and its matched joint mask
-   (`TrackerCore.cpp:161-162`). The usable time is refreshed only when the
-   acquisition score of the selected frame is finite
-   (`TrackerCore.cpp:163-166`).
+   (`TrackerCore.cpp:249-250`). The usable time is refreshed when the frame
+   can be acquired, or when a held lock still has mean confidence of at least
+   0.30 on two landmarks (`TrackerCore.cpp:242`, `TrackerCore.cpp:251-254`).
 
 ### Acquisition score (unlocked)
 
-`acquisitionScore` (`TrackerCore.cpp:70-94`) looks at each side of the body. A
-side counts only when every required landmark is visible on it; the side with
-the higher confidence sum wins, and `quality` is its mean confidence
-(`TrackerCore.cpp:74-89`). Below a mean of 0.45 the score is negative infinity
-and the frame cannot be acquired (`TrackerCore.cpp:90`). Otherwise:
+`chosenSide` (`TrackerCore.cpp:137-149`) looks at each side of the body. A
+complete required side wins when one exists. Otherwise the side with at least
+two visible landmarks wins (`TrackerCore.cpp:98-114`). Below a mean of 0.45
+the frame cannot be acquired (`TrackerCore.cpp:231`). Otherwise:
 
 ```
 score = quality + 2 * sqrt(bounds.width * bounds.height) - 2 * distance
 ```
 
 where `bounds` is the visible bounding box in crop-normalized coordinates and
-`distance` is the distance from the crop centre (`TrackerCore.cpp:91-93`).
-Selection therefore prefers confident, large and central subjects.
+`distance` is the distance from the crop centre (`TrackerCore.cpp:152-154`).
+Selection therefore prefers confident, large and central subjects. A close-up
+that has lost hips and knees, such as the curl clip, can still lock on the
+shoulders, elbows and wrists. A complete required side in the same call still
+outranks that partial body.
 
 ### Match cost (locked)
 
-`matchCost` (`TrackerCore.cpp:42-68`) compares the locked frame with a
-candidate:
+`matchCost` (`TrackerCore.cpp:69-96`) compares the locked frame with a
+candidate. The scale window and movement cap use a span of 1 when `now` is at
+most 50 ms after the last usable time. A longer gap raises the span up to 2,
+which is one dropped frame at 30 fps (`TrackerCore.cpp:55-59`,
+`TrackerCore.cpp:62-66`). A still longer gap does not raise it further.
 
 | Step | Rule | Line |
 | --- | --- | --- |
-| Shared joints | `lock.matchedJoints & matchJoints` | `TrackerCore.cpp:45` |
-| Key joints | Shared torso joints if their previous diagonal is at least 4% of the previous image height, otherwise all shared joints | `TrackerCore.cpp:46-48` |
-| Minimum keys | At least two key joints, otherwise no match | `TrackerCore.cpp:49` |
-| Scale floor | Previous key diagonal must be at least 4% of the previous image height | `TrackerCore.cpp:50-51` |
-| Scale window | Current over previous diagonal must be within 0.65 to 1.5 | `TrackerCore.cpp:52-53` |
-| Movement cap | Every key joint must move at most 0.45 of the previous diagonal, in pixels | `TrackerCore.cpp:57-63` |
-| Cost | Mean movement over scale, plus the absolute log of the scale ratio | `TrackerCore.cpp:67` |
+| Shared joints | `lock.matchedJoints & matchJoints` | `TrackerCore.cpp:72` |
+| Key joints | Shared torso joints if their previous diagonal is at least 4% of the previous image height, otherwise all shared joints | `TrackerCore.cpp:74-75` |
+| Minimum keys | At least two key joints, otherwise no match | `TrackerCore.cpp:76` |
+| Scale floor | Previous key diagonal must be at least 4% of the previous image height | `TrackerCore.cpp:77-78` |
+| Scale window | Current over previous diagonal must be within 0.65^span to 1.5^span | `TrackerCore.cpp:81` |
+| Movement cap | Every key joint must move at most 0.45 × span of the previous diagonal, in pixels | `TrackerCore.cpp:91` |
+| Cost | Mean movement over scale, plus the absolute log of the scale ratio | `TrackerCore.cpp:95` |
 
 Any violation returns positive infinity, so the frame is not selectable. The
 core matches by cost, not by detection index; detector order carries no
@@ -166,13 +173,14 @@ identity (`README.md:95-96`).
 
 | Constant | Value | Line |
 | --- | --- | --- |
-| Loss grace | 0.75 s | `TrackerCore.cpp:9`, exposed by `TrackerCore.cpp:110` |
-| Visibility confidence floor | 0.30 | `TrackerCore.cpp:105` |
-| Acquisition quality floor | 0.45 | `TrackerCore.cpp:90` |
-| Minimum key scale | 4% of previous image height | `TrackerCore.cpp:46` |
-| Scale ratio window | 0.65 to 1.5 | `TrackerCore.cpp:53` |
-| Movement cap | 0.45 of previous diagonal | `TrackerCore.cpp:63` |
-| Ambiguity margin | 0.12 | `TrackerCore.cpp:160` |
+| Loss grace | 0.75 s, or three learned frame intervals when that is longer | `TrackerCore.cpp:9`, `TrackerCore.cpp:157-160`, exposed by `TrackerCore.cpp:188` |
+| Hold quality | 0.30 mean while already locked | `TrackerCore.cpp:14`, `TrackerCore.cpp:242` |
+| Visibility confidence floor | 0.30 | `TrackerCore.cpp:184` |
+| Acquisition quality floor | 0.45 | `TrackerCore.cpp:13`, `TrackerCore.cpp:231` |
+| Minimum key scale | 4% of previous image height | `TrackerCore.cpp:73` |
+| Scale ratio window | 0.65^span to 1.5^span, span 1 at or under 50 ms | `TrackerCore.cpp:81` |
+| Movement cap | 0.45 × span of previous diagonal, span at most 2 | `TrackerCore.cpp:91` |
+| Ambiguity margin | 0.12 | `TrackerCore.cpp:248` |
 
 ## Evaluation pipeline
 
@@ -231,7 +239,10 @@ What the ticks cover, read from the fixture:
 | 1 | 3 of 4 | Acquisition: one detection lacks a knee, one has 0.32 confidence, the central one wins |
 | 1.05, 1.1 | 1, 0 | Detections reordered; the core matches by cost, not index |
 | 1.15 | -1 | Single distant detection while locked |
-| 1.2, 2 | -1 | Two similar detections: ambiguous, selection withheld |
+| 1.2 | -1 | Two similar detections: ambiguous, selection withheld |
+| 1.4 | 1 | The continuing subject has no knee; the match still refreshes usable time |
+| 2 | 1 | That subject continues. Grace does not expire, because 1.4 was usable |
+| 2.05 | 0 | The same subject, rather than the other body |
 | 2.8 | -1 | Empty tick 0.75 s after the last usable match: lock cleared |
 | 3 | -1 | Viewport changes to 360x160, so the crop excludes the joints |
 | 3.05 | -1 | Confidence 0.299 is below the 0.30 visibility floor |
@@ -246,7 +257,7 @@ The mirror flag is read by both harnesses but only used by the App baseline
 ## Boundaries
 
 - One subject at a time. The lock holds a single frame
-  (`TrackerCore.h:35-40`).
+  (`TrackerCore.h:35-43`).
 - Two-dimensional keypoints only. There is no depth, no 3D pose and no
   appearance model; identity is kept by geometric continuity alone.
 - No detector is bundled. The caller supplies detections.

@@ -91,10 +91,12 @@ tracker quality and product quality.
 
 ### 4. Side views may fail on the far side of the body
 
-**Problem.** Acquisition needs one complete side of the body with a mean
-confidence of at least 0.45 (`TrackerCore.cpp:70-90`). The evaluation notes
-expect Vision to report low confidence for the far-side joints in a side view.
-This is **unverified**: no measurement in this repository shows it.
+**Problem.** Acquisition prefers one complete required side. When that side is
+missing it can lock on two landmarks whose mean confidence is at least 0.45
+(`TrackerCore.cpp:137-149`, `TrackerCore.cpp:231`). A side view that leaves only
+one joint visible still cannot lock. The evaluation notes expect Vision to
+report low confidence for the far-side joints. This is **unverified**: no
+measurement in this repository shows it.
 
 **Impact.** If confirmed, side-view clips would show low usable-geometry ratios
 and frequent losses, which would look like tracker instability rather than
@@ -104,9 +106,7 @@ detector behaviour.
 confidence (`Measure.swift:228-236`), so a side-view clip and a front-view clip
 can be compared without any code change. If the gap is real, the first lever is
 on the caller side: choose required landmarks that the exercise can do without
-(`Tracker.swift:54-60` takes them as a parameter). Changing the core to acquire
-on a partial side would be a behaviour change and needs new fixtures and your
-approval.
+(`Tracker.swift:54-60` takes them as a parameter).
 
 **How to verify.** Compare `ticksWithUsableGeometryRatio`, `lockLosses` and the
 per-joint confidence distribution between the side-view and front-view clips
@@ -241,21 +241,18 @@ notes.
 
 ## Questions for the owner
 
-These are behaviours read from the code that may be intended. They are not
-listed as defects, and nothing was changed.
+These are behaviours read from the code. They are not listed as defects.
 
-1. **A locked match can move the lock without refreshing the grace timer.** When
-   locked, selection depends only on the match cost, and the usable flag comes
-   from the acquisition score of the selected frame
-   (`TrackerCore.cpp:147-148`, `TrackerCore.cpp:154`, `TrackerCore.cpp:161-166`).
-   So a locked selection whose frame has no complete side still updates the
-   stored frame and mask, but leaves `lastUsableAt` behind. Is that the
-   intended reading of "0.75 seconds without usable geometry"?
+1. **A locked match refreshes the grace timer down to a mean of 0.30.** Selection
+   while locked depends on the match cost. Usable time also refreshes when two
+   landmarks average at least 0.30, so one soft frame does not start the loss
+   clock (`TrackerCore.cpp:235-236`, `TrackerCore.cpp:242`, `TrackerCore.cpp:251-254`).
 2. **The grace check runs before argument validation**
-   (`TrackerCore.cpp:115-119`), so a call with empty required landmarks or a
-   zero-sized crop still clears an expired lock.
+   (`TrackerCore.cpp:197-200`), so a call with empty required landmarks or a
+   zero-sized crop still clears an expired lock. The call then continues, and a
+   valid body on that tick can be acquired.
 3. **The scale floor depends on the previous frame's height**
-   (`TrackerCore.cpp:46`), so a source that changes resolution mid-session
+   (`TrackerCore.cpp:73`), so a source that changes resolution mid-session
    changes the threshold.
 
 Each can be pinned down with a new fixture tick; none requires touching the

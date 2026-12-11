@@ -136,3 +136,11 @@ One local command configures CMake, runs CTest, then runs the Swift package test
 cmake -S . -B build && cmake --build build && ctest --test-dir build --output-on-failure && swift test
 ```
 
+## Lock, time and reset
+
+A close-up can lock without a complete required side. Two landmarks on one side with mean confidence of at least 0.45 are enough, and a complete required side in the same call still wins. While the lock is held, a mean down to 0.30 still counts as usable, so one soft frame does not start the loss clock.
+
+The monotonic `now` clock sets the movement and scale span. At or under 50 ms the original 0.45 body-diagonal cap and the 0.65 to 1.5 scale window stay in force. A longer gap may use up to two 30 fps frame-times, which covers one dropped frame, and then stops. Loss grace stays 0.75 s unless the learned call interval is longer, in which case the limit is three intervals. A body on the grace-expiry tick can be acquired in that same call.
+
+`st_reset` and `SubjectTracker.reset()` clear the lock for a camera change or a new acquisition.
+

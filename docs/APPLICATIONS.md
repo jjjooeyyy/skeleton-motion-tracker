@@ -9,14 +9,15 @@ been made.
 
 - It picks **one subject** out of the detections in a single image and keeps
   that subject across frames by geometric continuity
-  (`TrackerCore.cpp:112-168`).
+  (`TrackerCore.cpp:194-256`).
 - It works on **2D keypoints only**: 19 joints, six landmarks per side plus
   head points (`TrackerCore.h:12-18`).
 - It has **no detector of its own**. The caller supplies detections, the
   visible crop and a monotonic clock (`README.md:4-6`, `README.md:37-39`).
-- It holds **no identity across a loss**. After 0.75 seconds without usable
-  geometry the lock is cleared and the next call acquires afresh
-  (`TrackerCore.cpp:115-118`).
+- It holds **no identity across a loss**. After the active grace without usable
+  geometry the lock is cleared. The base grace is 0.75 seconds and it grows to
+  three learned frame intervals when the camera is slower. The same call can
+  acquire again (`TrackerCore.cpp:157-160`, `TrackerCore.cpp:197-198`).
 - It does **no counting, classification or judgement**. Those rules live in the
   caller (`README.md:111-113`).
 
@@ -28,7 +29,7 @@ been made.
 | Offline scoring of a video: detections, lock behaviour, latency, joint stream | `Tools/TrackerEval/`, `README.md:53-119` |
 | A per-tick joint stream with confidence, visibility, selected index and lock ID | `Measure.swift:228-242` |
 | Configurable required landmarks per call | `Tracker.swift:54-60` |
-| Ambiguity withholding instead of guessing when two detections look alike | `TrackerCore.cpp:160` |
+| Ambiguity withholding instead of guessing when two detections look alike | `TrackerCore.cpp:248` |
 | Both a C ABI and a typed Swift interface | `TrackerCore.h`, `Tracker.swift` |
 
 ## 1. Fitness repetition counting
@@ -99,16 +100,17 @@ for the subject, and runs its exercise rules on the selected frame.
 
 - Offline analysis of a single athlete in a clip, with latency and lock metrics.
 - Fast rejection of implausible matches through the scale window and movement
-  cap (`TrackerCore.cpp:52-63`), which suits fast motion better than a loose
+  cap (`TrackerCore.cpp:79-91`), which suits fast motion better than a loose
   nearest-neighbour match.
 
 **Needs to be added**
 
 - Multi-person tracking. Team sports need more than one lock; the core holds
-  one (`TrackerCore.h:35-40`).
+  one (`TrackerCore.h:35-43`).
 - High frame rate handling and a frame-skip policy. The evaluation tool reads
-  every nth decoded frame (`Detector.swift:116`), but the core has no notion of
-  frame rate.
+  every nth decoded frame (`Detector.swift:116`). The core learns the call
+  interval for loss grace and allows one dropped 30 fps frame of extra motion
+  (`TrackerCore.cpp:55-59`, `TrackerCore.cpp:157-160`).
 - Equipment and ball tracking, and 3D reconstruction for real biomechanics.
 
 ## 5. Fall detection and eldercare
