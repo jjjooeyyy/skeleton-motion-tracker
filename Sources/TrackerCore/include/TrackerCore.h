@@ -36,12 +36,16 @@ typedef struct {
     STFrame previous;
     uint32_t matchedJoints;
     double lastUsableAt;
+    double frameInterval;
+    double lastCallAt;
     bool hasUsableTime;
+    bool hasCallTime;
 } STLock;
 
 void st_set_sample(STFrame *frame, unsigned joint, STSample sample);
 bool st_sample_is_visible(STSample sample, STRegion interior);
 double st_loss_grace(void);
+void st_reset(STLock *lock);
 
 // Pass a normalized crop and its inset interior. Landmark IDs are side-relative.
 // Use one monotonic clock for now. Returns a frame index or -1.

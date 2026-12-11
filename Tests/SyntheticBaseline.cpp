@@ -1,8 +1,6 @@
-// Synthetic baselines for the current TrackerCore thresholds.
-// These record today's behavior (TASK-A-02). They are not a target for better
-// tracking. A later Core change that locks an upper-body curl, follows a large
-// centre/scale jump, or selects on the grace-expiry tick should update the
-// expectations marked CURRENT. Do not edit thresholds to turn these green.
+// Synthetic checks for TrackerCore after TASK-C-01.
+// An upper-body curl locks, a one-frame jump does not, a dropped-frame gap
+// allows a larger shift, and the grace-expiry tick can acquire.
 
 #include "TrackerCore.h"
 
@@ -35,12 +33,13 @@ void expect(bool ok, const char *name, const std::string &detail) {
     ++gFailures;
 }
 
-STFrame makeFrame(double width, double height, double timestamp, const std::vector<Point> &points) {
+STFrame makeFrame(double width, double height, double timestamp, const std::vector<Point> &points,
+                  float confidence = 0.9f) {
     STFrame frame{};
     frame.width = width;
     frame.height = height;
     frame.timestamp = timestamp;
-    for (const auto &point : points) st_set_sample(&frame, point.joint, STSample{point.x, point.y, 0.9f});
+    for (const auto &point : points) st_set_sample(&frame, point.joint, STSample{point.x, point.y, confidence});
     return frame;
 }
 
@@ -103,6 +102,15 @@ Box torsoPixels(const std::vector<Point> &points, double width, double height) {
 
 double diagonal(const Box &box) { return std::hypot(box.maxX - box.minX, box.maxY - box.minY); }
 
+std::vector<Point> shifted(const std::vector<Point> &source, double width, double height, double diagonals) {
+    const Box box = torsoPixels(source, width, height);
+    const double dx = diagonals * diagonal(box) / width;
+    std::vector<Point> out;
+    out.reserve(source.size());
+    for (const auto &point : source) out.push_back({point.joint, point.x + dx, point.y});
+    return out;
+}
+
 std::vector<Point> jumped(const std::vector<Point> &source, double width, double height) {
     const Box box = torsoPixels(source, width, height);
     const double cx = (box.minX + box.maxX) / 2;
@@ -119,7 +127,7 @@ std::vector<Point> jumped(const std::vector<Point> &source, double width, double
     return out;
 }
 
-void testDetectedButNeverLocks() {
+void testUpperBodyCurlLocks() {
     STLock lock{};
     int selected = 0;
     bool visible = true;
@@ -131,9 +139,9 @@ void testDetectedButNeverLocks() {
         const STFrame frame = makeFrame(320, 240, now, points);
         if (select(lock, {frame}, now) != -1) selected += 1;
     }
-    expect(visible && selected == 0 && lock.matchedJoints == 0,
-           "CURRENT continuous detection does not lock",
-           "92 upper-body frames at 320x240, like the curl opening, must stay unlocked");
+    expect(visible && selected == 92 && lock.matchedJoints != 0,
+           "upper-body curl locks",
+           "92 upper-body frames at 320x240, like the curl opening, must lock");
 }
 
 void testLargeJumpRejected() {
@@ -158,8 +166,20 @@ void testLargeJumpRejected() {
     const auto resumed = select(lock, {recovered}, 0.066);
     const bool magnitudes = std::abs(ratio - 1.757) < 1e-9 && std::abs(shift - 1.298) < 1e-9 && inside(after);
     expect(magnitudes && acquired == 0 && jumpedIndex == -1 && kept && resumed == 0,
-           "CURRENT large centre and scale jump is rejected",
-           "push-up sized 1.298 centre shift and 1.757 scale ratio must not be selected");
+           "33ms centre and scale jump is rejected",
+           "a 1.298 centre shift and 1.757 scale ratio at 33ms must not be selected");
+
+    STLock slowed{};
+    const auto movedFar = shifted(before, width, height, 0.70);
+    const STFrame soon = makeFrame(width, height, 0.033, movedFar);
+    const STFrame later = makeFrame(width, height, 0.10, movedFar);
+    expect(inside(movedFar) && select(slowed, {base}, 0) == 0 && select(slowed, {soon}, 0.033) == -1,
+           "0.70 diagonal shift at 33ms is rejected",
+           "motion above 0.45 of the body must wait for a longer timestamp gap");
+    STLock paced{};
+    expect(select(paced, {base}, 0) == 0 && select(paced, {later}, 0.10) == 0,
+           "0.70 diagonal shift at 0.10s is followed",
+           "the same shift must be selected once the gap covers a dropped frame");
 }
 
 void testOcclusionRelock() {
@@ -184,9 +204,9 @@ void testOcclusionRelock() {
     const auto reacquired = select(expired, {following}, grace + 1.0 / 30.0);
 
     expect(grace == 0.75 && acquired == 0 && holes == 3 && held && relocked == 0 && armed == 0
-               && dropped == -1 && cleared && reacquired == 0,
-           "CURRENT short occlusion relocks within grace",
-           "a 0.70s hole relocks; the grace-expiry tick itself stays unselected");
+               && dropped == 0 && !cleared && reacquired == 0,
+           "short occlusion holds and the grace-expiry tick acquires",
+           "a 0.70s hole keeps the lock; a body on the 0.75s tick is selected");
 }
 
 void testFrameSizes() {
@@ -210,12 +230,45 @@ void testFrameSizes() {
            "the same normalized body must keep the same index at every listed size");
 }
 
+void testConfidenceHysteresisAndReset() {
+    STLock lock{};
+    const STFrame body = makeFrame(640, 480, 0, standing(0));
+    const STFrame soft = makeFrame(640, 480, 0.033, standing(0), 0.32f);
+    const bool acquired = select(lock, {body}, 0) == 0;
+    const bool heldSoft = select(lock, {soft}, 0.033) == 0 && lock.matchedJoints != 0;
+    const bool stillHeld = select(lock, {}, 0.773) == -1 && lock.matchedJoints != 0;
+    STLock fresh{};
+    const bool refused = select(fresh, {soft}, 0) == -1 && fresh.matchedJoints == 0;
+
+    STLock resetLock{};
+    const STFrame jumpedFrame = makeFrame(640, 480, 0.033, jumped(standing(0), 640, 480));
+    const bool locked = select(resetLock, {body}, 0) == 0;
+    const bool rejected = select(resetLock, {jumpedFrame}, 0.033) == -1;
+    st_reset(&resetLock);
+    const bool cleared = resetLock.matchedJoints == 0 && !resetLock.hasUsableTime;
+    const STFrame reacquire = makeFrame(640, 480, 0.066, jumped(standing(0), 640, 480));
+    const bool again = select(resetLock, {reacquire}, 0.066) == 0;
+
+    STLock slow{};
+    bool cadence = select(slow, {body}, 0) == 0;
+    cadence = cadence && select(slow, {makeFrame(640, 480, 0.5, standing(0))}, 0.5) == 0;
+    cadence = cadence && select(slow, {makeFrame(640, 480, 1.0, standing(0))}, 1.0) == 0;
+    const bool gapHeld = select(slow, {}, 2.2) == -1 && slow.matchedJoints != 0;
+    const bool gapCleared = select(slow, {}, 2.6) == -1 && slow.matchedJoints == 0;
+
+    expect(acquired && heldSoft && stillHeld && refused && locked && rejected && cleared && again
+               && cadence && gapHeld && gapCleared,
+           "confidence hysteresis, reset, and low-fps grace",
+           "0.32 holds a lock but does not acquire; reset clears; 2 fps grace survives 1.2s");
+}
+
 } // namespace
 
 int main() {
-    testDetectedButNeverLocks();
+    testUpperBodyCurlLocks();
     testLargeJumpRejected();
     testOcclusionRelock();
     testFrameSizes();
+    testConfidenceHysteresisAndReset();
     return gFailures == 0 ? 0 : 1;
 }

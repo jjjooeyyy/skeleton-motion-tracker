@@ -58,4 +58,8 @@ public struct SubjectTracker: Sendable {
         let index = st_select(&lock, frames, frames.count, required, required.count, crop.raw, interior.raw, now)
         return index >= 0 ? index : nil
     }
+
+    public mutating func reset() {
+        st_reset(&lock)
+    }
 }

@@ -1,27 +1,26 @@
 import SkeletonMotionTracker
 import XCTest
 
-// Synthetic baselines for the current tracker thresholds (TASK-A-02).
-// Expectations marked CURRENT record today's behavior. Update those assertions
-// when Core later locks an upper-body curl, follows a large centre/scale jump,
-// or selects on the grace-expiry tick. Do not change thresholds to pass.
+// Synthetic checks for TrackerCore after TASK-C-01.
+// An upper-body curl locks, a one-frame jump does not, a dropped-frame gap
+// allows a larger shift, and the grace-expiry tick can acquire.
 final class SyntheticBaselineTests: XCTestCase {
     private let crop = Region(x: 0, y: 0, width: 1, height: 1)
     private let interior = Region(x: 0.01, y: 0.01, width: 0.98, height: 0.98)
     private let required: [Landmark] = [.shoulder, .hip, .knee]
 
-    func testCurrentBehaviorContinuousDetectionDoesNotLock() {
+    func testUpperBodyCurlLocks() {
         var tracker = SubjectTracker()
         let end = 3.039
         for index in 0..<92 {
             let now = end * Double(index) / 91
             let frame = frame(width: 320, height: 240, at: now, points: upperBody(dx: 0.002 * sin(now * 6)))
-            XCTAssertNil(tracker.select([frame], requiring: required, crop: crop, interior: interior, at: now),
-                         "CURRENT: curl-like 320x240 detection at \(now) stays unlocked")
+            XCTAssertEqual(tracker.select([frame], requiring: required, crop: crop, interior: interior, at: now), 0,
+                           "curl-like 320x240 detection at \(now) locks")
         }
     }
 
-    func testCurrentBehaviorLargeCenterAndScaleJumpIsRejected() {
+    func testLargeCenterAndScaleJumpDependsOnTimestampGap() {
         let before = standing(dx: 0)
         let after = jumped(before, width: 640, height: 480)
         let beforeBox = torsoPixels(before, width: 640, height: 480)
@@ -36,37 +35,81 @@ final class SyntheticBaselineTests: XCTestCase {
         XCTAssertEqual(tracker.select([base], requiring: required, crop: crop, interior: interior, at: 0), 0)
         let moved = frame(width: 640, height: 480, at: 0.033, points: after)
         XCTAssertNil(tracker.select([moved], requiring: required, crop: crop, interior: interior, at: 0.033),
-                     "CURRENT: a 1.298 centre shift and 1.757 scale ratio is not selected")
+                     "a 1.298 centre shift and 1.757 scale ratio at 33ms is not selected")
         let recovered = frame(width: 640, height: 480, at: 0.066, points: before)
         XCTAssertEqual(tracker.select([recovered], requiring: required, crop: crop, interior: interior, at: 0.066), 0,
-                       "CURRENT: the pre-jump lock is still held")
+                       "the pre-jump lock is still held")
+
+        var slowed = SubjectTracker()
+        let movedFar = shifted(before, width: 640, height: 480, diagonals: 0.70)
+        assertVisible(movedFar)
+        XCTAssertEqual(slowed.select([base], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        let soon = frame(width: 640, height: 480, at: 0.033, points: movedFar)
+        XCTAssertNil(slowed.select([soon], requiring: required, crop: crop, interior: interior, at: 0.033),
+                     "a 0.70 diagonal shift at 33ms is not selected")
+        var paced = SubjectTracker()
+        XCTAssertEqual(paced.select([base], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        let later = frame(width: 640, height: 480, at: 0.10, points: movedFar)
+        XCTAssertEqual(paced.select([later], requiring: required, crop: crop, interior: interior, at: 0.10), 0,
+                       "the same shift is selected after 0.10s")
     }
 
-    func testCurrentBehaviorShortOcclusionRelocksWithinGrace() {
-        XCTAssertEqual(SubjectTracker.lossGrace, 0.75, accuracy: 1e-9, "CURRENT loss grace")
+    func testShortOcclusionHoldsAndGraceExpiryAcquires() {
+        XCTAssertEqual(SubjectTracker.lossGrace, 0.75, accuracy: 1e-9)
         var tracker = SubjectTracker()
         let body = frame(width: 640, height: 480, at: 0, points: standing(dx: 0))
         XCTAssertEqual(tracker.select([body], requiring: required, crop: crop, interior: interior, at: 0), 0)
         for now in [0.23, 0.47, 0.70] {
             XCTAssertNil(tracker.select([], requiring: required, crop: crop, interior: interior, at: now),
-                         "CURRENT: hole at \(now) selects nothing")
+                         "hole at \(now) selects nothing")
         }
         let back = frame(width: 640, height: 480, at: 0.733, points: standing(dx: 0))
         XCTAssertEqual(tracker.select([back], requiring: required, crop: crop, interior: interior, at: 0.733), 0,
-                       "CURRENT: a 0.70s hole relocks on the next detection")
+                       "a 0.70s hole keeps the lock")
 
         var expired = SubjectTracker()
         XCTAssertEqual(expired.select([body], requiring: required, crop: crop, interior: interior, at: 0), 0)
         let grace = SubjectTracker.lossGrace
         let atGrace = frame(width: 640, height: 480, at: grace, points: standing(dx: 0))
-        XCTAssertNil(expired.select([atGrace], requiring: required, crop: crop, interior: interior, at: grace),
-                     "CURRENT: the grace-expiry tick is dropped even though a body is present")
+        XCTAssertEqual(expired.select([atGrace], requiring: required, crop: crop, interior: interior, at: grace), 0,
+                       "a body on the grace-expiry tick is selected")
         let following = frame(width: 640, height: 480, at: grace + 1.0 / 30.0, points: standing(dx: 0))
         XCTAssertEqual(expired.select([following], requiring: required, crop: crop, interior: interior, at: grace + 1.0 / 30.0),
-                       0, "CURRENT: the following tick acquires again")
+                       0)
     }
 
-    func testCurrentBehaviorSelectionAgreesAcrossFrameSizes() {
+    func testConfidenceHysteresisResetAndLowFpsGrace() {
+        var tracker = SubjectTracker()
+        let body = frame(width: 640, height: 480, at: 0, points: standing(dx: 0))
+        XCTAssertEqual(tracker.select([body], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        let soft = frame(width: 640, height: 480, at: 0.033, points: standing(dx: 0), confidence: 0.32)
+        XCTAssertEqual(tracker.select([soft], requiring: required, crop: crop, interior: interior, at: 0.033), 0,
+                       "0.32 mean keeps a lock")
+        XCTAssertNil(tracker.select([], requiring: required, crop: crop, interior: interior, at: 0.773),
+                     "the refreshed lock survives until 0.773s")
+
+        var fresh = SubjectTracker()
+        XCTAssertNil(fresh.select([soft], requiring: required, crop: crop, interior: interior, at: 0),
+                     "0.32 mean does not acquire")
+
+        var resetTracker = SubjectTracker()
+        XCTAssertEqual(resetTracker.select([body], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        let moved = frame(width: 640, height: 480, at: 0.033, points: jumped(standing(dx: 0), width: 640, height: 480))
+        XCTAssertNil(resetTracker.select([moved], requiring: required, crop: crop, interior: interior, at: 0.033))
+        resetTracker.reset()
+        let again = frame(width: 640, height: 480, at: 0.066, points: jumped(standing(dx: 0), width: 640, height: 480))
+        XCTAssertEqual(resetTracker.select([again], requiring: required, crop: crop, interior: interior, at: 0.066), 0,
+                       "reset clears the lock so the same pose can acquire")
+
+        var slow = SubjectTracker()
+        for now in [0.0, 0.5, 1.0] {
+            let tick = frame(width: 640, height: 480, at: now, points: standing(dx: 0))
+            XCTAssertEqual(slow.select([tick], requiring: required, crop: crop, interior: interior, at: now), 0,
+                           "2 fps cadence stays locked at \(now)")
+        }
+    }
+
+    func testSelectionAgreesAcrossFrameSizes() {
         let sizes = [(1280.0, 720.0), (640.0, 480.0), (320.0, 240.0), (360.0, 640.0)]
         for (width, height) in sizes {
             assertVisible(standing(dx: 0))
@@ -119,11 +162,12 @@ final class SyntheticBaselineTests: XCTestCase {
         ]
     }
 
-    private func frame(width: Double, height: Double, at timestamp: Double, points: [Point]) -> Frame {
+    private func frame(width: Double, height: Double, at timestamp: Double, points: [Point],
+                       confidence: Float = 0.9) -> Frame {
         assertVisible(points)
         var samples: [Joint: Sample] = [:]
         for point in points {
-            samples[point.joint] = Sample(x: point.x, y: point.y, confidence: 0.9)
+            samples[point.joint] = Sample(x: point.x, y: point.y, confidence: confidence)
         }
         return Frame(width: width, height: height, timestamp: timestamp, samples: samples)
     }
@@ -155,6 +199,14 @@ final class SyntheticBaselineTests: XCTestCase {
     private func centerShift(_ before: Box, _ after: Box) -> Double {
         hypot((after.minX + after.maxX) / 2 - (before.minX + before.maxX) / 2,
               (after.minY + after.maxY) / 2 - (before.minY + before.maxY) / 2)
+    }
+
+    private func shifted(_ source: [Point], width: Double, height: Double, diagonals: Double) -> [Point] {
+        let box = torsoPixels(source, width: width, height: height)
+        let dx = diagonals * diagonal(box) / width
+        return source.map { point in
+            Point(joint: point.joint, x: point.x + dx, y: point.y)
+        }
     }
 
     private func jumped(_ source: [Point], width: Double, height: Double) -> [Point] {
