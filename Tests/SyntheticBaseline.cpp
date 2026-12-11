@@ -65,6 +65,27 @@ std::vector<Point> upperBody(double dx) {
     };
 }
 
+std::vector<Point> arms(double dx) {
+    return {
+        {ST_ELBOW, 0.35 + dx, 0.50},
+        {ST_ELBOW + kRight, 0.45 + dx, 0.50},
+        {ST_WRIST, 0.34 + dx, 0.58},
+        {ST_WRIST + kRight, 0.46 + dx, 0.58},
+    };
+}
+
+std::vector<Point> swappedArms(const std::vector<Point> &source) {
+    std::vector<Point> out;
+    out.reserve(source.size());
+    for (const auto &point : source) {
+        unsigned joint = point.joint;
+        if (joint < ST_LANDMARK_COUNT) joint += kRight;
+        else if (joint < 2 * ST_LANDMARK_COUNT) joint -= kRight;
+        out.push_back({joint, point.x, point.y});
+    }
+    return out;
+}
+
 bool inside(const std::vector<Point> &points) {
     for (const auto &point : points) {
         if (!st_sample_is_visible(STSample{point.x, point.y, 0.9f}, kInterior)) return false;
@@ -230,6 +251,37 @@ void testFrameSizes() {
            "the same normalized body must keep the same index at every listed size");
 }
 
+void testMirroredArmsStayLocked() {
+    const auto body = arms(0);
+    const auto flipped = swappedArms(body);
+    STLock lock{};
+    const STFrame first = makeFrame(320, 240, 0, body);
+    const STFrame second = makeFrame(320, 240, 0.033, flipped);
+    const STFrame third = makeFrame(320, 240, 0.066, body);
+    const bool kept = select(lock, {first}, 0) == 0 && select(lock, {second}, 0.033) == 0
+        && select(lock, {third}, 0.066) == 0;
+    const double leftWrist = lock.previous.samples[ST_WRIST].x;
+    expect(inside(body) && inside(flipped) && kept && std::abs(leftWrist - 0.34) < 1e-9,
+           "mirrored arms stay locked",
+           "a full left/right exchange must match and the stored left wrist must stay put");
+}
+
+void testGraceRejectsDiscontinuousBody() {
+    const double grace = st_loss_grace();
+    const auto body = standing(0);
+    const auto other = jumped(body, 640, 480);
+    STLock lock{};
+    const STFrame first = makeFrame(640, 480, 0, body);
+    const STFrame atGrace = makeFrame(640, 480, grace, other);
+    const bool rejected = select(lock, {first}, 0) == 0 && select(lock, {atGrace}, grace) == -1
+        && lock.matchedJoints == 0;
+    const STFrame later = makeFrame(640, 480, grace + 1.0 / 30.0, other);
+    const bool acquired = select(lock, {later}, grace + 1.0 / 30.0) == 0 && lock.matchedJoints != 0;
+    expect(inside(other) && rejected && acquired,
+           "grace expiry rejects a discontinuous body",
+           "a 1.298/1.757 jump on the grace tick must clear the lock and wait for the next tick");
+}
+
 void testConfidenceHysteresisAndReset() {
     STLock lock{};
     const STFrame body = makeFrame(640, 480, 0, standing(0));
@@ -268,6 +320,8 @@ int main() {
     testUpperBodyCurlLocks();
     testLargeJumpRejected();
     testOcclusionRelock();
+    testMirroredArmsStayLocked();
+    testGraceRejectsDiscontinuousBody();
     testFrameSizes();
     testConfidenceHysteresisAndReset();
     return gFailures == 0 ? 0 : 1;

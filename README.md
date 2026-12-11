@@ -144,3 +144,9 @@ The monotonic `now` clock sets the movement and scale span. At or under 50 ms th
 
 `st_reset` and `SubjectTracker.reset()` clear the lock for a camera change or a new acquisition.
 
+## Jump hold and label swap
+
+A locked subject that still passes the movement cap and the scale window keeps the lock on the grace-expiry tick. A full exchange of left and right landmarks is tried only after the direct match fails, and the stored pose keeps the lock's original sides. A candidate that fails those caps does not acquire in that same call: the lock clears, and a later tick can acquire.
+
+The identity proxy uses the torso only when its previous diagonal is at least 4% of the image height. A smaller shoulder pair is not the body box. Otherwise the proxy uses the shared body landmarks. The joint stream writes the pose stored by the lock, so a label swap that passed the caps is not counted as a jump.
+

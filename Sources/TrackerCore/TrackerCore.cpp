@@ -171,6 +171,41 @@ void noteCall(STLock *lock, double now) {
     lock->hasCallTime = true;
 }
 
+// Vision sometimes exchanges left and right labels without moving the person.
+// A full exchange is the same subject. A partial exchange still fails the caps.
+uint32_t swappedBits(uint32_t mask) {
+    const uint32_t midline = bit(ST_NOSE) | bit(ST_NECK) | bit(ST_ROOT);
+    uint32_t out = mask & midline;
+    for (unsigned landmark = 0; landmark < ST_LANDMARK_COUNT; ++landmark) {
+        if (mask & bit(landmark)) out |= bit(landmark + ST_LANDMARK_COUNT);
+        if (mask & bit(landmark + ST_LANDMARK_COUNT)) out |= bit(landmark);
+    }
+    if (mask & bit(ST_LEFT_EYE)) out |= bit(ST_RIGHT_EYE);
+    if (mask & bit(ST_RIGHT_EYE)) out |= bit(ST_LEFT_EYE);
+    if (mask & bit(ST_LEFT_EAR)) out |= bit(ST_RIGHT_EAR);
+    if (mask & bit(ST_RIGHT_EAR)) out |= bit(ST_LEFT_EAR);
+    return out;
+}
+
+STFrame swappedSides(const STFrame &frame) {
+    STFrame out = frame;
+    out.present = swappedBits(frame.present);
+    for (unsigned landmark = 0; landmark < ST_LANDMARK_COUNT; ++landmark) {
+        out.samples[landmark] = frame.samples[landmark + ST_LANDMARK_COUNT];
+        out.samples[landmark + ST_LANDMARK_COUNT] = frame.samples[landmark];
+    }
+    out.samples[ST_LEFT_EYE] = frame.samples[ST_RIGHT_EYE];
+    out.samples[ST_RIGHT_EYE] = frame.samples[ST_LEFT_EYE];
+    out.samples[ST_LEFT_EAR] = frame.samples[ST_RIGHT_EAR];
+    out.samples[ST_RIGHT_EAR] = frame.samples[ST_LEFT_EAR];
+    return out;
+}
+
+void dropLock(STLock *lock, double now) {
+    *lock = {};
+    noteCall(lock, now);
+}
+
 } // namespace
 
 void st_set_sample(STFrame *frame, unsigned joint, STSample sample) {
@@ -195,21 +230,29 @@ ptrdiff_t st_select(STLock *lock, const STFrame *frames, size_t count,
                     const unsigned *required, size_t requiredCount,
                     STRegion crop, STRegion interior, double now) {
     const double grace = activeGrace(*lock);
-    if (lock->hasUsableTime && now - lock->lastUsableAt >= grace) *lock = {};
+    const bool expired = lock->hasUsableTime && now - lock->lastUsableAt >= grace;
+    const bool held = lock->matchedJoints != 0;
     noteCall(lock, now);
-    if (!requiredCount || !(crop.width > 0 && crop.height > 0) || !std::isfinite(now)) return -1;
+    if (!requiredCount || !(crop.width > 0 && crop.height > 0) || !std::isfinite(now)) {
+        if (held && expired) dropLock(lock, now);
+        return -1;
+    }
 
     uint32_t matching = 0;
     for (unsigned joint = 0; joint < 2 * ST_LANDMARK_COUNT; ++joint) matching |= bit(joint);
     for (size_t i = 0; i < requiredCount; ++i) {
-        if (required[i] >= ST_LANDMARK_COUNT) return -1;
+        if (required[i] >= ST_LANDMARK_COUNT) {
+            if (held && expired) dropLock(lock, now);
+            return -1;
+        }
     }
 
-    const bool locked = lock->matchedJoints != 0;
+    const bool locked = held;
     double best = std::numeric_limits<double>::infinity();
     double runnerUp = best;
     ptrdiff_t selected = -1;
     uint32_t selectedMask = 0;
+    STFrame selectedFrame{};
     bool usable = false;
     for (size_t i = 0; i < count; ++i) {
         const auto &frame = frames[i];
@@ -232,21 +275,42 @@ ptrdiff_t st_select(STLock *lock, const STFrame *frames, size_t count,
         const double score = acquired ? geometricScore(side.mean, bounds)
                                       : -std::numeric_limits<double>::infinity();
         // A partial body stays selectable, but loses to any complete required side.
-        const double cost = locked ? matchCost(*lock, frame, matchJoints, now)
-                                   : (acquired ? (complete ? -score : -score + 1000) : -score);
+        // Direct identity wins. A full left/right exchange is tried only after it fails,
+        // and the stored pose keeps the lock's original sides.
+        double cost = locked ? matchCost(*lock, frame, matchJoints, now)
+                             : (acquired ? (complete ? -score : -score + 1000) : -score);
+        STFrame stored = frame;
+        uint32_t storedMask = matchJoints;
+        if (locked && !std::isfinite(cost)) {
+            const STFrame mirror = swappedSides(frame);
+            const uint32_t mirrorMask = swappedBits(matchJoints);
+            const double mirrored = matchCost(*lock, mirror, mirrorMask, now);
+            if (std::isfinite(mirrored)) {
+                cost = mirrored;
+                stored = mirror;
+                storedMask = mirrorMask;
+            }
+        }
+        if (!std::isfinite(cost)) continue;
         if (cost < best) {
             runnerUp = best;
             best = cost;
             selected = static_cast<ptrdiff_t>(i);
-            selectedMask = matchJoints;
+            selectedMask = storedMask;
+            selectedFrame = stored;
             usable = acquired || (locked && side.count >= 2 && side.mean >= holdQuality);
         } else if (cost < runnerUp) {
             runnerUp = cost;
         }
     }
 
-    if (selected < 0 || (locked && runnerUp - best < 0.12)) return -1;
-    lock->previous = frames[selected];
+    // A grace-expiry tick keeps the lock only when a candidate still passes the caps.
+    // The failing candidate does not acquire in that same call.
+    if (selected < 0 || (locked && runnerUp - best < 0.12)) {
+        if (held && expired) dropLock(lock, now);
+        return -1;
+    }
+    lock->previous = selectedFrame;
     lock->matchedJoints = selectedMask;
     if (usable) {
         lock->lastUsableAt = now;

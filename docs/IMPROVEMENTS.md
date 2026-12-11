@@ -53,7 +53,7 @@ ratio, lock losses and switch counts. Re-run after any core change and diff.
 **Problem.** `measure` counts a switch only when the body box centre jumps more
 than `--jump-ratio` (default 0.35) of the previous diagonal, or the diagonal
 changes by more than `--scale-jump` (default 1.25)
-(`Measure.swift:199-226`). A switch that keeps position and scale continuous is
+(`Measure.swift:200-226`). A switch that keeps position and scale continuous is
 invisible (`README.md:115-116`). The thresholds are also untuned defaults.
 
 **Impact.** The headline "identity switches" number can read zero while the
@@ -72,7 +72,7 @@ against it to see how often it fires alone.
 ### 3. Repetition error cannot be measured here
 
 **Problem.** The counting rules live in the consumer app, and this repository
-must not reimplement them (`README.md:111-113`, `Measure.swift:296-297`).
+must not reimplement them (`README.md:111-113`, `Measure.swift:300-301`).
 
 **Impact.** The metric that matters to a user of a rep-counting app is not
 measured anywhere in this repository.
@@ -81,7 +81,7 @@ measured anywhere in this repository.
 rules in a harness inside the app repository. The stream already carries
 normalized coordinates, confidence, visibility, the selected index and the lock
 ID per tick, with empty joint lists for unselected ticks
-(`Measure.swift:228-242`).
+(`Measure.swift:231-246`).
 
 **How to verify.** For each clip, compare the counted repetitions against a
 human count, and report the error per exercise. This closes the loop between
@@ -93,7 +93,7 @@ tracker quality and product quality.
 
 **Problem.** Acquisition prefers one complete required side. When that side is
 missing it can lock on two landmarks whose mean confidence is at least 0.45
-(`TrackerCore.cpp:137-149`, `TrackerCore.cpp:231`). A side view that leaves only
+(`TrackerCore.cpp:137-149`, `TrackerCore.cpp:274`). A side view that leaves only
 one joint visible still cannot lock. The evaluation notes expect Vision to
 report low confidence for the far-side joints. This is **unverified**: no
 measurement in this repository shows it.
@@ -103,7 +103,7 @@ and frequent losses, which would look like tracker instability rather than
 detector behaviour.
 
 **Suggestion.** Measure first. The joint stream already records per-joint
-confidence (`Measure.swift:228-236`), so a side-view clip and a front-view clip
+confidence (`Measure.swift:231-239`), so a side-view clip and a front-view clip
 can be compared without any code change. If the gap is real, the first lever is
 on the caller side: choose required landmarks that the exercise can do without
 (`Tracker.swift:54-60` takes them as a parameter).
@@ -124,7 +124,7 @@ so a regression on real data would not be caught by `ctest` or `swift test`.
 **Suggestion.** Once item 2 provides labels, write the expected index into the
 fixture and mark ground truth as asserted in the sidecar. `measure` already
 supports that path and reports `expectationMismatches`
-(`Measure.swift:197`, `Measure.swift:295`). Until then, a threshold check on
+(`Measure.swift:198`, `Measure.swift:299`). Until then, a threshold check on
 `measure` output, for example a maximum allowed lock-loss count per clip, gives
 a coarse guard.
 
@@ -152,7 +152,7 @@ common case.
 ### 7. The candidate test is mirrored, not read from the core
 
 **Problem.** The withheld-tick split recomputes the core's candidate rule
-instead of asking the core (`Measure.swift:329-335`, `README.md:116-117`).
+instead of asking the core (`Measure.swift:334-339`, `README.md:116-117`).
 
 **Impact.** If the core's candidate rule changes, the split silently drifts and
 the report stays plausible.
@@ -167,9 +167,9 @@ counts, run in CI.
 ### 8. The usable-tick test assumes a unique timestamp
 
 **Problem.** A tick counts as usable when `lock.lastUsableAt == tick.now`
-(`Measure.swift:164-165`). Two ticks with the same `now` would both read as
+(`Measure.swift:166`). Two ticks with the same `now` would both read as
 usable. The tool warns about a non-advancing clock
-(`Measure.swift:136-138`) but still measures.
+(`Measure.swift:137-139`) but still measures.
 
 **Impact.** A malformed or duplicated fixture could inflate the usable ratio.
 
@@ -182,9 +182,9 @@ count is not inflated.
 ### 9. Latency covers only the core call
 
 **Problem.** Tracker latency is measured around `st_select`
-(`Measure.swift:154-162`). It excludes Swift bridging, frame construction and
+(`Measure.swift:155-163`). It excludes Swift bridging, frame construction and
 the detection time, which is reported separately from the sidecar
-(`Measure.swift:252-260`).
+(`Measure.swift:256-262`).
 
 **Impact.** The reported number is a floor, not the end-to-end per-frame cost
 in the app.
@@ -246,11 +246,12 @@ These are behaviours read from the code. They are not listed as defects.
 1. **A locked match refreshes the grace timer down to a mean of 0.30.** Selection
    while locked depends on the match cost. Usable time also refreshes when two
    landmarks average at least 0.30, so one soft frame does not start the loss
-   clock (`TrackerCore.cpp:235-236`, `TrackerCore.cpp:242`, `TrackerCore.cpp:251-254`).
-2. **The grace check runs before argument validation**
-   (`TrackerCore.cpp:197-200`), so a call with empty required landmarks or a
-   zero-sized crop still clears an expired lock. The call then continues, and a
-   valid body on that tick can be acquired.
+   clock (`TrackerCore.cpp:280-281`, `TrackerCore.cpp:301`, `TrackerCore.cpp:315-317`).
+2. **An expired lock is cleared when the call cannot keep it.** A call with
+   empty required landmarks, a zero-sized crop or a non-finite `now` still
+   clears that lock and returns `-1` (`TrackerCore.cpp:236-238`). A candidate
+   that fails the movement cap and the scale window does the same
+   (`TrackerCore.cpp:307-311`). That call does not acquire.
 3. **The scale floor depends on the previous frame's height**
    (`TrackerCore.cpp:73`), so a source that changes resolution mid-session
    changes the threshold.

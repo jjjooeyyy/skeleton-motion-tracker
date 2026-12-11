@@ -78,6 +78,45 @@ final class SyntheticBaselineTests: XCTestCase {
                        0)
     }
 
+    func testMirroredArmsStayLocked() {
+        let body = arms(dx: 0)
+        let flipped = body.map { point in
+            let joint: Joint
+            switch point.joint {
+            case .leftElbow: joint = .rightElbow
+            case .rightElbow: joint = .leftElbow
+            case .leftWrist: joint = .rightWrist
+            case .rightWrist: joint = .leftWrist
+            default: joint = point.joint
+            }
+            return Point(joint: joint, x: point.x, y: point.y)
+        }
+        var tracker = SubjectTracker()
+        let first = frame(width: 320, height: 240, at: 0, points: body)
+        let second = frame(width: 320, height: 240, at: 0.033, points: flipped)
+        let third = frame(width: 320, height: 240, at: 0.066, points: body)
+        XCTAssertEqual(tracker.select([first], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        XCTAssertEqual(tracker.select([second], requiring: required, crop: crop, interior: interior, at: 0.033), 0,
+                       "a full left/right exchange stays selected")
+        XCTAssertEqual(tracker.select([third], requiring: required, crop: crop, interior: interior, at: 0.066), 0,
+                       "the original sides still match after the exchange")
+    }
+
+    func testGraceExpiryRejectsDiscontinuousBody() {
+        var tracker = SubjectTracker()
+        let body = frame(width: 640, height: 480, at: 0, points: standing(dx: 0))
+        XCTAssertEqual(tracker.select([body], requiring: required, crop: crop, interior: interior, at: 0), 0)
+        let grace = SubjectTracker.lossGrace
+        let other = frame(width: 640, height: 480, at: grace, points: jumped(standing(dx: 0), width: 640, height: 480))
+        XCTAssertNil(tracker.select([other], requiring: required, crop: crop, interior: interior, at: grace),
+                     "a 1.298/1.757 jump on the grace tick is not selected")
+        let later = frame(width: 640, height: 480, at: grace + 1.0 / 30.0,
+                          points: jumped(standing(dx: 0), width: 640, height: 480))
+        XCTAssertEqual(tracker.select([later], requiring: required, crop: crop, interior: interior,
+                                      at: grace + 1.0 / 30.0), 0,
+                       "the next tick can acquire the new pose")
+    }
+
     func testConfidenceHysteresisResetAndLowFpsGrace() {
         var tracker = SubjectTracker()
         let body = frame(width: 640, height: 480, at: 0, points: standing(dx: 0))
@@ -148,6 +187,15 @@ final class SyntheticBaselineTests: XCTestCase {
             Point(joint: .rightHip, x: 0.43 + dx, y: 0.52),
             Point(joint: .leftKnee, x: 0.375 + dx, y: 0.60),
             Point(joint: .rightKnee, x: 0.425 + dx, y: 0.60),
+        ]
+    }
+
+    private func arms(dx: Double) -> [Point] {
+        [
+            Point(joint: .leftElbow, x: 0.35 + dx, y: 0.50),
+            Point(joint: .rightElbow, x: 0.45 + dx, y: 0.50),
+            Point(joint: .leftWrist, x: 0.34 + dx, y: 0.58),
+            Point(joint: .rightWrist, x: 0.46 + dx, y: 0.58),
         ]
     }
 

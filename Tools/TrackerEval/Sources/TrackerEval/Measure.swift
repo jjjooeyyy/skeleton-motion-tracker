@@ -101,6 +101,7 @@ struct StreamDocument: Codable {
 enum Measurer {
     static let required: [UInt32] = [0, 3, 4] // shoulder, hip, knee on either side
     static let torso: UInt32 = (1 << 0) | (1 << 3) | (1 << 6) | (1 << 9)
+    static let body: UInt32 = 0x0FFF // twelve landmarks, both sides
     static let matching: UInt32 = torso | (1 << 0) | (1 << 3) | (1 << 4)
         | (1 << 6) | (1 << 9) | (1 << 10)
 
@@ -197,11 +198,13 @@ enum Measurer {
             if groundTruth == .asserted, index != tick.expectedIndex { mismatches += 1 }
 
             if index >= 0, let lockId = open?.id {
-                let frame = tick.frames[index]
+                // The core stores a left/right-corrected pose. Jump checks use that pose,
+                // so a label swap that passed the caps is not counted as a new person.
+                let frame = trackedFrame(lock.previous)
                 let mask = visibleMask(frame, interior: regions.interior)
                 if let previous, previous.lock == lockId {
                     if previous.index != index { indexChanges += 1 }
-                    let keys = sharedKeys(previous.mask, mask)
+                    let keys = sharedKeys(previous.frame, previous.mask, mask)
                     if let before = box(previous.frame, mask: keys),
                        let after = box(frame, mask: keys), before.diagonal > 0 {
                         let shift = hypot(after.centreX - before.centreX,
@@ -227,7 +230,8 @@ enum Measurer {
 
             var joints: [StreamJoint] = []
             if index >= 0 {
-                for joint in tick.frames[index].joints.sorted(by: { $0.id < $1.id }) {
+                let tracked = trackedFrame(lock.previous)
+                for joint in tracked.joints.sorted(by: { $0.id < $1.id }) {
                     let sample = STSample(x: joint.x, y: joint.y, confidence: joint.confidence)
                     joints.append(StreamJoint(id: joint.id, name: jointName(joint.id), x: joint.x,
                                               y: joint.y, confidence: Double(joint.confidence),
@@ -334,11 +338,40 @@ enum Measurer {
         }
     }
 
-    static func sharedKeys(_ before: UInt32, _ after: UInt32) -> UInt32 {
-        let shared = before & after
+    // Same key rule as matchCost: a torso box smaller than 4% of the image height
+    // is a degenerate shoulder pair, not the body. Fall back to the shared landmarks.
+    static func sharedKeys(_ before: FixtureFrame, _ beforeMask: UInt32, _ afterMask: UInt32) -> UInt32 {
+        let shared = beforeMask & afterMask
         let torsoShared = shared & torso
-        if torsoShared != 0 && (torsoShared & (torsoShared - 1)) != 0 { return torsoShared }
+        if torsoShared != 0, (torsoShared & (torsoShared - 1)) != 0,
+           let torsoBox = box(before, mask: torsoShared),
+           torsoBox.diagonal >= before.height * 0.04 {
+            return torsoShared
+        }
+        let bodyShared = shared & body
+        if bodyShared != 0, (bodyShared & (bodyShared - 1)) != 0 { return bodyShared }
         return shared & matching
+    }
+
+    static func trackedFrame(_ frame: STFrame) -> FixtureFrame {
+        var copy = frame
+        let present = copy.present
+        let joints: [FixtureJoint] = withUnsafePointer(to: &copy) { pointer in
+            let base = UnsafeRawPointer(pointer)
+                .advanced(by: MemoryLayout<STFrame>.offset(of: \.samples) ?? 0)
+                .assumingMemoryBound(to: STSample.self)
+            var joints: [FixtureJoint] = []
+            joints.reserveCapacity(Fixture.jointCount)
+            for id in 0..<Fixture.jointCount {
+                if (present & (1 << UInt32(id))) == 0 { continue }
+                let sample = base[id]
+                joints.append(FixtureJoint(id: id, x: sample.x, y: sample.y,
+                                           confidence: sample.confidence))
+            }
+            return joints
+        }
+        return FixtureFrame(width: frame.width, height: frame.height, timestamp: frame.timestamp,
+                            joints: joints)
     }
 
     struct BodyBox {

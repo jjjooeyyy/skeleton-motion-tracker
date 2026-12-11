@@ -85,56 +85,60 @@ repo):
 ## Core state machine
 
 The core persists two states only: the lock is empty or the lock is held
-(`lock->matchedJoints != 0`, `TrackerCore.cpp:208`). "Acquiring" is not a stored
-state; it is the unlocked branch of a call (`TrackerCore.cpp:235-236`).
+(`lock->matchedJoints != 0`, `TrackerCore.cpp:234`). "Acquiring" is not a stored
+state; it is the unlocked branch of a call (`TrackerCore.cpp:281`).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Unlocked
     Unlocked --> Unlocked: call, no candidate or no usable score (returns -1)
     Unlocked --> Locked: best acquisition score is finite (returns index)
-    Locked --> Locked: match selected and usable (refreshes lastUsableAt)
-    Locked --> Locked: withheld, ambiguous or no match (returns -1, lock kept)
-    Locked --> Cleared: now minus lastUsableAt reaches the active grace (lock zeroed)
-    Cleared --> Locked: the same call acquires a body
-    Cleared --> Unlocked: the same call has nothing to acquire
+    Locked --> Locked: continuity match, including a full left/right exchange
+    Locked --> Locked: withheld, ambiguous or no match before grace (returns -1, lock kept)
+    Locked --> Cleared: grace reached and no candidate passes the caps (returns -1)
+    Cleared --> Unlocked: the next call may acquire
 ```
 
-Order of operations inside `st_select` (`TrackerCore.cpp:194-256`):
+Order of operations inside `st_select` (`TrackerCore.cpp:229-319`):
 
-1. **Grace check first.** If a usable time exists and `now - lastUsableAt`
-   reaches the active grace, the lock is zeroed and the call continues
-   (`TrackerCore.cpp:197-198`). An empty detection list still ends as `-1`.
-   A body on that tick can be acquired in the same call.
+1. **Grace is decided after matching.** The call notes whether
+   `now - lastUsableAt` has reached the active grace (`TrackerCore.cpp:232-233`)
+   but does not clear yet. A candidate that still passes the movement cap and
+   the scale window keeps the lock, including on that tick. If nothing passes,
+   the lock is zeroed and the call returns `-1` without acquiring
+   (`TrackerCore.cpp:307-311`). The same is true when required landmarks, the
+   crop or `now` are invalid (`TrackerCore.cpp:236-238`).
 2. **Argument guard.** Empty required landmarks, a zero-sized crop or a
-   non-finite `now` return `-1` (`TrackerCore.cpp:200`). A required landmark
-   ID of 6 or more also returns `-1` (`TrackerCore.cpp:205`). An expired lock
-   has already been cleared.
+   non-finite `now` return `-1` (`TrackerCore.cpp:236-238`). A required landmark
+   ID of 6 or more also returns `-1` (`TrackerCore.cpp:244-246`).
 3. **Matching mask.** All twelve body landmarks, both sides
-   (`TrackerCore.cpp:202-203`).
+   (`TrackerCore.cpp:241-242`).
 4. **Per-frame visibility.** A sample counts when its confidence is at least
    0.30 and it lies inside the half-open interior
-   (`TrackerCore.cpp:183-186`). Bounds are accumulated in crop-normalized
-   coordinates (`TrackerCore.cpp:224`).
+   (`TrackerCore.cpp:217-220`). Bounds are accumulated in crop-normalized
+   coordinates (`TrackerCore.cpp:267`).
 5. **Candidate test.** A frame is a candidate when at least two matching joints
-   are visible (`TrackerCore.cpp:227`).
+   are visible (`TrackerCore.cpp:270`).
 6. **Cost.** Unlocked uses the negated acquisition score, with a partial body
-   ranked behind any complete required side. Locked uses the match cost
-   (`TrackerCore.cpp:235-236`).
+   ranked behind any complete required side. Locked uses the match cost. If
+   that cost is not finite, the same frame is tried again with left and right
+   landmarks exchanged, and a winning exchange is stored with the lock's
+   original sides (`TrackerCore.cpp:280-292`).
 7. **Ambiguity.** While locked, a selection is withheld when the runner-up cost
-   is less than 0.12 above the best cost (`TrackerCore.cpp:248`). The lock is
-   kept and the grace timer is not refreshed.
+   is less than 0.12 above the best cost (`TrackerCore.cpp:309`). The lock is
+   kept and the grace timer is not refreshed, unless this call is already past
+   grace, in which case the lock is cleared.
 8. **Commit.** The lock stores the selected frame and its matched joint mask
-   (`TrackerCore.cpp:249-250`). The usable time is refreshed when the frame
+   (`TrackerCore.cpp:313-314`). The usable time is refreshed when the frame
    can be acquired, or when a held lock still has mean confidence of at least
-   0.30 on two landmarks (`TrackerCore.cpp:242`, `TrackerCore.cpp:251-254`).
+   0.30 on two landmarks (`TrackerCore.cpp:301`, `TrackerCore.cpp:315-317`).
 
 ### Acquisition score (unlocked)
 
 `chosenSide` (`TrackerCore.cpp:137-149`) looks at each side of the body. A
 complete required side wins when one exists. Otherwise the side with at least
 two visible landmarks wins (`TrackerCore.cpp:98-114`). Below a mean of 0.45
-the frame cannot be acquired (`TrackerCore.cpp:231`). Otherwise:
+the frame cannot be acquired (`TrackerCore.cpp:274`). Otherwise:
 
 ```
 score = quality + 2 * sqrt(bounds.width * bounds.height) - 2 * distance
@@ -173,14 +177,14 @@ identity (`README.md:95-96`).
 
 | Constant | Value | Line |
 | --- | --- | --- |
-| Loss grace | 0.75 s, or three learned frame intervals when that is longer | `TrackerCore.cpp:9`, `TrackerCore.cpp:157-160`, exposed by `TrackerCore.cpp:188` |
-| Hold quality | 0.30 mean while already locked | `TrackerCore.cpp:14`, `TrackerCore.cpp:242` |
-| Visibility confidence floor | 0.30 | `TrackerCore.cpp:184` |
-| Acquisition quality floor | 0.45 | `TrackerCore.cpp:13`, `TrackerCore.cpp:231` |
+| Loss grace | 0.75 s, or three learned frame intervals when that is longer | `TrackerCore.cpp:9`, `TrackerCore.cpp:157-160`, exposed by `TrackerCore.cpp:223` |
+| Hold quality | 0.30 mean while already locked | `TrackerCore.cpp:14`, `TrackerCore.cpp:301` |
+| Visibility confidence floor | 0.30 | `TrackerCore.cpp:218` |
+| Acquisition quality floor | 0.45 | `TrackerCore.cpp:13`, `TrackerCore.cpp:274` |
 | Minimum key scale | 4% of previous image height | `TrackerCore.cpp:73` |
 | Scale ratio window | 0.65^span to 1.5^span, span 1 at or under 50 ms | `TrackerCore.cpp:81` |
 | Movement cap | 0.45 × span of previous diagonal, span at most 2 | `TrackerCore.cpp:91` |
-| Ambiguity margin | 0.12 | `TrackerCore.cpp:248` |
+| Ambiguity margin | 0.12 | `TrackerCore.cpp:309` |
 
 ## Evaluation pipeline
 
@@ -205,20 +209,22 @@ flowchart TD
   (`Detector.swift:140-146`).
 - One decoded frame becomes one tick, and the expectation slot stays `-1`
   because a detected clip has no ground truth (`Detector.swift:153-156`).
-- `measure` rebuilds `STFrame` values (`Measure.swift:141-150`), derives the
-  crop the replay CLI would derive (`Measure.swift:308-318`) and times each
-  `st_select` call (`Measure.swift:154-162`).
+- `measure` rebuilds `STFrame` values (`Measure.swift:142-151`), derives the
+  crop the replay CLI would derive (`Measure.swift:312-322`) and times each
+  `st_select` call (`Measure.swift:155-163`).
 - Lock acquisitions and losses are read from the lock state around the call
-  (`Measure.swift:153`, `Measure.swift:163-178`). A tick counts as usable when
+  (`Measure.swift:154`, `Measure.swift:168-178`). A tick counts as usable when
   the core refreshed its last usable time on that call
-  (`Measure.swift:164-165`).
+  (`Measure.swift:166`).
 - Unselected ticks are split into acquisition, withheld without a candidate and
-  withheld as ambiguous (`Measure.swift:180-191`). The candidate test mirrors
-  the core instead of reading it (`Measure.swift:329-335`).
+  withheld as ambiguous (`Measure.swift:181-192`). The candidate test mirrors
+  the core instead of reading it (`Measure.swift:334-339`).
 - Identity switches are a proxy: a centre jump above `--jump-ratio` (default
   0.35) of the previous body box diagonal, or a scale change beyond
-  `--scale-jump` (default 1.25), both in image pixels over the shared key joints
-  (`Measure.swift:199-226`, `Measure.swift:337-370`).
+  `--scale-jump` (default 1.25). The box uses the torso only when its previous
+  diagonal is at least 4% of the image height, otherwise the shared body
+  landmarks, and the joints are the pose stored by the lock
+  (`Measure.swift:200-226`, `Measure.swift:343-354`, `Measure.swift:383-402`).
 - `run` chains both steps (`main.swift:212-217`).
 
 `tracker-replay` must not be run on a detected fixture, because `-1` in the

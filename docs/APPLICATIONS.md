@@ -9,15 +9,16 @@ been made.
 
 - It picks **one subject** out of the detections in a single image and keeps
   that subject across frames by geometric continuity
-  (`TrackerCore.cpp:194-256`).
+  (`TrackerCore.cpp:229-319`).
 - It works on **2D keypoints only**: 19 joints, six landmarks per side plus
   head points (`TrackerCore.h:12-18`).
 - It has **no detector of its own**. The caller supplies detections, the
   visible crop and a monotonic clock (`README.md:4-6`, `README.md:37-39`).
-- It holds **no identity across a loss**. After the active grace without usable
-  geometry the lock is cleared. The base grace is 0.75 seconds and it grows to
-  three learned frame intervals when the camera is slower. The same call can
-  acquire again (`TrackerCore.cpp:157-160`, `TrackerCore.cpp:197-198`).
+- It holds **no identity across a loss**. When the active grace is reached and
+  no candidate still passes the movement cap and the scale window, the lock is
+  cleared and that call does not acquire. The base grace is 0.75 seconds and it
+  grows to three learned frame intervals when the camera is slower
+  (`TrackerCore.cpp:157-160`, `TrackerCore.cpp:307-311`).
 - It does **no counting, classification or judgement**. Those rules live in the
   caller (`README.md:111-113`).
 
@@ -27,9 +28,9 @@ been made.
 | --- | --- |
 | Deterministic replay of recorded ticks with asserted expectations | `Tests/Replay.cpp`, `Tests/TrackerTests/ReplayTests.swift` |
 | Offline scoring of a video: detections, lock behaviour, latency, joint stream | `Tools/TrackerEval/`, `README.md:53-119` |
-| A per-tick joint stream with confidence, visibility, selected index and lock ID | `Measure.swift:228-242` |
+| A per-tick joint stream with confidence, visibility, selected index and lock ID | `Measure.swift:231-246` |
 | Configurable required landmarks per call | `Tracker.swift:54-60` |
-| Ambiguity withholding instead of guessing when two detections look alike | `TrackerCore.cpp:248` |
+| Ambiguity withholding instead of guessing when two detections look alike | `TrackerCore.cpp:309` |
 | Both a C ABI and a typed Swift interface | `TrackerCore.h`, `Tracker.swift` |
 
 ## 1. Fitness repetition counting
@@ -60,10 +61,10 @@ for the subject, and runs its exercise rules on the selected frame.
 **Works today**
 
 - Offline scoring of recorded sessions, including how long each lock lasted and
-  where it was lost (`Measure.swift:167-178`, `Measure.swift:245-250`).
+  where it was lost (`Measure.swift:168-178`, `Measure.swift:249-253`).
 - A joint stream that carries confidence and visibility per joint, so a
   consumer can refuse to measure when a joint is not trustworthy
-  (`Measure.swift:228-236`).
+  (`Measure.swift:231-239`).
 
 **Needs to be added**
 
