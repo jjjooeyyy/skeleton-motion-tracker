@@ -1,0 +1,14 @@
+// swift-tools-version: 5.9
+import PackageDescription
+
+let package = Package(
+    name: "SkeletonMotionTracker",
+    products: [.library(name: "SkeletonMotionTracker", targets: ["SkeletonMotionTracker"])],
+    targets: [
+        .target(name: "TrackerCore"),
+        .target(name: "SkeletonMotionTracker", dependencies: ["TrackerCore"]),
+        .testTarget(name: "TrackerTests", dependencies: ["SkeletonMotionTracker"],
+                    resources: [.copy("replay.txt")])
+    ],
+    cxxLanguageStandard: .cxx17
+)
