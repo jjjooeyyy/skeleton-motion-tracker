@@ -2,7 +2,20 @@ import Foundation
 import SkeletonMotionTracker
 import TrackerCore
 
+enum ExerciseProfile: String {
+    case squat, pushUp, bicepCurl
+
+    var required: [Landmark] {
+        switch self {
+        case .squat: [.shoulder, .hip, .knee]
+        case .pushUp: [.shoulder, .elbow, .wrist, .hip, .ankle]
+        case .bicepCurl: [.shoulder, .elbow, .wrist]
+        }
+    }
+}
+
 struct MeasureOptions {
+    var exercise: ExerciseProfile = .squat
     var jumpRatio = 0.35
     var scaleJump = 1.25
 }
@@ -34,6 +47,12 @@ struct SwitchEvent: Codable {
     var detail: String
 }
 
+struct SelectionErrors: Codable {
+    var wrongPerson = 0
+    var missedTarget = 0
+    var unexpectedSelection = 0
+}
+
 struct MetricsDocument: Codable {
     var fixture: String
     var groundTruth: String
@@ -49,6 +68,10 @@ struct MetricsDocument: Codable {
     var unselectedDuringAcquisition: Int
     var withheldWhileLocked: Int
     var withheldWithoutCandidate: Int
+    var exercise: String
+    var completeSelectedTicks: Int
+    var swappedTicks: Int
+    var withheldByReason: [String: Int]
     var withheldAmbiguous: Int
     var lockAcquisitions: Int
     var lockLosses: Int
@@ -66,6 +89,7 @@ struct MetricsDocument: Codable {
     var scaleJumpRatio: Double
     var trackerLatency: LatencyStats
     var detectionLatency: LatencyStats?
+    var selectionErrors: SelectionErrors?
     var expectationMismatches: Int?
     var repCountError: String
     var warnings: [String]
@@ -84,6 +108,10 @@ struct StreamRecord: Codable {
     var tick: Int
     var now: Double
     var selectedIndex: Int?
+    var reason: String
+    var complete: Bool
+    var suspectBends: [String]
+    var swapped: Bool
     var lock: Int?
     var usable: Bool
     var width: Double
@@ -99,12 +127,8 @@ struct StreamDocument: Codable {
 }
 
 enum Measurer {
-    static let required: [UInt32] = [0, 3, 4] // shoulder, hip, knee on either side
     static let torso: UInt32 = (1 << 0) | (1 << 3) | (1 << 6) | (1 << 9)
     static let body: UInt32 = 0x0FFF // twelve landmarks, both sides
-    static let matching: UInt32 = torso | (1 << 0) | (1 << 3) | (1 << 4)
-        | (1 << 6) | (1 << 9) | (1 << 10)
-
     static func measure(fixture: String, ticks: [FixtureTick], groundTruth: GroundTruth,
                         detectionMs: [Double]?, options: MeasureOptions)
         -> (metrics: MetricsDocument, stream: StreamDocument) {
@@ -117,8 +141,10 @@ enum Measurer {
         var selected = 0
         var unselectedAcquisition = 0
         var withheld = 0
-        var withheldWithoutCandidate = 0
-        var withheldAmbiguous = 0
+        let required = options.exercise.required.map(\.rawValue)
+        var reasons = [String: Int]()
+        var completeCount = 0
+        var swappedCount = 0
         var usableTicks = 0
         var detectionTicks = 0
         var detectionTotal = 0
@@ -128,7 +154,7 @@ enum Measurer {
         var centreJumps = 0
         var scaleJumps = 0
         var events: [SwitchEvent] = []
-        var mismatches = 0
+        var errors = SelectionErrors()
         var records: [StreamRecord] = []
         var previous: (index: Int, mask: UInt32, frame: FixtureFrame, lock: Int)?
         var previousNow: Double?
@@ -152,18 +178,21 @@ enum Measurer {
 
             let regions = regions(for: tick)
             let lockedBefore = lock.matchedJoints != 0
+            var decision = STDecision()
             let started = DispatchTime.now()
             let index = frames.withUnsafeBufferPointer { buffer in
                 required.withUnsafeBufferPointer { need in
-                    st_select(&lock, buffer.baseAddress, buffer.count, need.baseAddress,
-                              need.count, regions.crop, regions.interior, tick.now)
+                    st_select_detailed(&lock, buffer.baseAddress, buffer.count, need.baseAddress,
+                              need.count, regions.crop, regions.interior, tick.now, &decision)
                 }
             }
             trackerMs.append(Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds)
                              / 1_000_000)
             let lockedAfter = lock.matchedJoints != 0
-            // The core refreshes its last usable time only for a usable selection.
-            let usable = lock.hasUsableTime && lock.lastUsableAt == tick.now
+            let usable = decision.usable
+            let reason = TrackingReason(decision.reason).rawValue
+            if decision.complete { completeCount += 1 }
+            if decision.swapped { swappedCount += 1 }
 
             if !lockedBefore && lockedAfter {
                 acquisitions += 1
@@ -182,11 +211,7 @@ enum Measurer {
                 selected += 1
             } else if lockedBefore && lockedAfter {
                 withheld += 1
-                if candidates(in: tick.frames, interior: regions.interior) == 0 {
-                    withheldWithoutCandidate += 1
-                } else {
-                    withheldAmbiguous += 1
-                }
+                reasons[reason, default: 0] += 1
             } else if !lockedBefore {
                 unselectedAcquisition += 1
             }
@@ -195,7 +220,11 @@ enum Measurer {
             if !tick.frames.isEmpty { detectionTicks += 1 }
             detectionTotal += tick.frames.count
             detectionMax = max(detectionMax, tick.frames.count)
-            if groundTruth == .asserted, index != tick.expectedIndex { mismatches += 1 }
+            if groundTruth == .asserted, index != tick.expectedIndex {
+                if index < 0 { errors.missedTarget += 1 }
+                else if tick.expectedIndex < 0 { errors.unexpectedSelection += 1 }
+                else { errors.wrongPerson += 1 }
+            }
 
             if index >= 0, let lockId = open?.id {
                 // The core stores a left/right-corrected pose. Jump checks use that pose,
@@ -240,6 +269,9 @@ enum Measurer {
             }
             records.append(StreamRecord(
                 tick: tickIndex, now: tick.now, selectedIndex: index >= 0 ? index : nil,
+                reason: reason, complete: decision.complete,
+                suspectBends: (0..<Fixture.jointCount).filter { decision.suspectBends & (1 << $0) != 0 }.map(jointName),
+                swapped: decision.swapped,
                 lock: open?.id, usable: usable,
                 width: tick.frames.first?.width ?? tick.viewportWidth,
                 height: tick.frames.first?.height ?? tick.viewportHeight,
@@ -278,8 +310,12 @@ enum Measurer {
             unselectedTicks: ticks.count - selected,
             unselectedDuringAcquisition: unselectedAcquisition,
             withheldWhileLocked: withheld,
-            withheldWithoutCandidate: withheldWithoutCandidate,
-            withheldAmbiguous: withheldAmbiguous,
+            withheldWithoutCandidate: reasons["noDetections", default: 0] + reasons["insufficientJoints", default: 0],
+            exercise: options.exercise.rawValue,
+            completeSelectedTicks: completeCount,
+            swappedTicks: swappedCount,
+            withheldByReason: reasons,
+            withheldAmbiguous: reasons["ambiguous", default: 0],
             lockAcquisitions: acquisitions,
             lockLosses: losses,
             locksOpenAtEnd: locksOpenAtEnd,
@@ -296,7 +332,9 @@ enum Measurer {
             scaleJumpRatio: options.scaleJump,
             trackerLatency: stats(trackerMs),
             detectionLatency: detectionLatency,
-            expectationMismatches: groundTruth == .asserted ? mismatches : nil,
+            selectionErrors: groundTruth == .asserted ? errors : nil,
+            expectationMismatches: groundTruth == .asserted
+                ? errors.wrongPerson + errors.missedTarget + errors.unexpectedSelection : nil,
             repCountError: "not measured: this repository holds no repetition rules; feed the "
                 + "joint stream to the App rules to measure it",
             warnings: warnings)
@@ -330,14 +368,6 @@ enum Measurer {
         return mask
     }
 
-    // Mirrors the core's candidate test, which needs at least two visible matching joints.
-    static func candidates(in frames: [FixtureFrame], interior: STRegion) -> Int {
-        frames.reduce(0) { total, frame in
-            let mask = visibleMask(frame, interior: interior) & matching
-            return total + (mask != 0 && (mask & (mask - 1)) != 0 ? 1 : 0)
-        }
-    }
-
     // Same key rule as matchCost: a torso box smaller than 4% of the image height
     // is a degenerate shoulder pair, not the body. Fall back to the shared landmarks.
     static func sharedKeys(_ before: FixtureFrame, _ beforeMask: UInt32, _ afterMask: UInt32) -> UInt32 {
@@ -349,8 +379,7 @@ enum Measurer {
             return torsoShared
         }
         let bodyShared = shared & body
-        if bodyShared != 0, (bodyShared & (bodyShared - 1)) != 0 { return bodyShared }
-        return shared & matching
+        return bodyShared
     }
 
     static func trackedFrame(_ frame: STFrame) -> FixtureFrame {

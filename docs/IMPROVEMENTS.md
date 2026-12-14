@@ -1,4 +1,6 @@
-# Improvements
+# Improvements (historical baseline)
+
+For current progress and measured limits, see [Validation](VALIDATION.md).
 
 Prioritised list of what would make the tracker more trustworthy and more
 useful. Each item states the problem, its impact, a suggested approach and how
@@ -236,8 +238,7 @@ the current semantics stay intact.
 
 ### 13. Licensing and documentation gaps
 
-See `docs/LICENSING.md` for the missing licence, copyright line and provenance
-notes.
+See [MIT attribution and fixture provenance](LICENSING.md).
 
 ## Questions for the owner
 

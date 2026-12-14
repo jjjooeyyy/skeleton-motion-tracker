@@ -2,6 +2,7 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Vision
+import ImageIO
 
 struct DetectionOptions {
     var viewport: (width: Double, height: Double)?
@@ -83,10 +84,22 @@ enum Detector {
         let transform = try await track.load(.preferredTransform)
         let nominalFrameRate = Double(try await track.load(.nominalFrameRate))
         let transformIsIdentity = transform == CGAffineTransform.identity
-        if !transformIsIdentity {
-            warnings.append("the video track carries a preferred transform; frames are read "
-                            + "unrotated, so detections may be sideways or missing")
+        // AVFoundation stores quarter turns as a display matrix. Translation
+        // only repositions the rotated bounds and does not affect Vision.
+        let orientation: CGImagePropertyOrientation
+        let matrix = [transform.a, transform.b, transform.c, transform.d]
+        let rounded = matrix.map { $0.rounded() }
+        guard zip(matrix, rounded).allSatisfy({ abs($0 - $1) < 0.001 }) else {
+            throw DetectorError("unsupported video transform; normalize the video first")
         }
+        switch rounded {
+        case [1, 0, 0, 1]: orientation = .up
+        case [0, 1, -1, 0]: orientation = .right
+        case [-1, 0, 0, -1]: orientation = .down
+        case [0, -1, 1, 0]: orientation = .left
+        default: throw DetectorError("unsupported video transform; normalize the video first")
+        }
+        let quarterTurn = orientation == .right || orientation == .left
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -116,12 +129,13 @@ enum Detector {
             if (decoded - 1) % stride != 0 { continue }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
 
-            let width = Double(CVPixelBufferGetWidth(pixelBuffer))
-            let height = Double(CVPixelBufferGetHeight(pixelBuffer))
+            let rawWidth = Double(CVPixelBufferGetWidth(pixelBuffer))
+            let rawHeight = Double(CVPixelBufferGetHeight(pixelBuffer))
+            let (width, height) = quarterTurn ? (rawHeight, rawWidth) : (rawWidth, rawHeight)
             if imageSize == nil { imageSize = (width, height) }
             let viewport = options.viewport ?? (width, height)
 
-            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
             let started = DispatchTime.now()
             var observations: [VNHumanBodyPoseObservation] = []
             do {

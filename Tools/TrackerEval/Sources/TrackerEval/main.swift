@@ -3,6 +3,7 @@ import Foundation
 let usage = """
 tracker-eval — desktop evaluation for the skeleton motion tracker
 
+  tracker-eval quality <folder>           score seeded *.labeled.txt PoseTrack clips
   tracker-eval detect <video> [options]   write a replay fixture from Vision detections
   tracker-eval measure <fixture> [options] score a fixture with the tracker core
   tracker-eval run <video> [options]      detect, then measure the result
@@ -16,6 +17,7 @@ detect options
   --duration <seconds> length of the processed window, measured from --start
 
 measure options
+  --exercise <name>    squat (default), pushUp or bicepCurl
   --sidecar <json>     detection sidecar written by detect (default: <fixture>.json)
   --json <path>        write the metrics as JSON
   --stream <path>      write the locked subject joint stream as JSON
@@ -79,6 +81,12 @@ func detectionOptions(_ arguments: Arguments) throws -> DetectionOptions {
 
 func measureOptions(_ arguments: Arguments) throws -> MeasureOptions {
     var options = MeasureOptions()
+    if let name = arguments.value("exercise") {
+        guard let exercise = ExerciseProfile(rawValue: name) else {
+            throw DetectorError("--exercise expects squat, pushUp or bicepCurl")
+        }
+        options.exercise = exercise
+    }
     if let ratio = arguments.double("jump-ratio") {
         guard ratio > 0 else { throw DetectorError("--jump-ratio must be positive") }
         options.jumpRatio = ratio
@@ -110,6 +118,8 @@ func report(_ metrics: MetricsDocument) {
           + "\(metrics.ticksWithUsableGeometry) (\(percent(metrics.ticksWithUsableGeometryRatio)))")
     print("detections per tick: mean \(String(format: "%.2f", metrics.detectionsPerTickMean)), "
           + "max \(metrics.detectionsPerTickMax)")
+    print("exercise: \(metrics.exercise)  complete: \(metrics.completeSelectedTicks)  swapped: \(metrics.swappedTicks)")
+    print("withheld reasons: \(metrics.withheldByReason)")
     print("selected ticks: \(metrics.selectedTicks)   unselected: \(metrics.unselectedTicks) "
           + "(acquisition \(metrics.unselectedDuringAcquisition), withheld while locked "
           + "\(metrics.withheldWhileLocked): ambiguous \(metrics.withheldAmbiguous), "
@@ -154,13 +164,16 @@ func report(_ metrics: MetricsDocument) {
 
 func runMeasure(fixture: URL, sidecar: URL?, arguments: Arguments) throws {
     let ticks = try Fixture.read(contentsOf: fixture)
-    var groundTruth = GroundTruth.asserted
+    var groundTruth: GroundTruth = fixture.lastPathComponent.hasSuffix(".detected.txt") ? .none : .asserted
     var detectionMs: [Double]?
     if let sidecar {
         let data = try Data(contentsOf: sidecar)
         let decoded = try JSONDecoder().decode(DetectSidecar.self, from: data)
         detectionMs = decoded.perFrameDetectionMs
-        if decoded.groundTruth == "none" { groundTruth = .none }
+        groundTruth = decoded.groundTruth == "asserted" ? .asserted : .none
+    }
+    if groundTruth == .asserted, ticks.contains(where: { $0.expectedIndex < -1 || $0.expectedIndex >= $0.frames.count }) {
+        throw DetectorError("expected index must be -1 or point to a detection in the same tick")
     }
     let result = Measurer.measure(fixture: fixture.path, ticks: ticks, groundTruth: groundTruth,
                                   detectionMs: detectionMs, options: try measureOptions(arguments))
@@ -196,6 +209,21 @@ func runDetect(video: URL, arguments: Arguments) async throws -> (fixture: URL, 
 func main() async throws {
     let arguments = try parseArguments(Array(CommandLine.arguments.dropFirst()))
     switch arguments.command {
+    case "quality":
+        guard let path = arguments.positional.first else { throw DetectorError("quality needs a folder") }
+        let files = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
+        var bench = QualityBench()
+        for name in files where name.hasSuffix(".labeled.txt") {
+            let directory = URL(fileURLWithPath: path)
+            let sidecar = String(name.dropLast(".labeled.txt".count)) + ".crossings.json"
+            let indices = files.contains(sidecar)
+                ? try JSONDecoder().decode(Set<Int>.self, from: Data(contentsOf: directory.appendingPathComponent(sidecar)))
+                : nil
+            try bench.add(Fixture.read(contentsOf: directory.appendingPathComponent(name)), crossings: indices)
+        }
+        let data = try encode(bench.summary(), pretty: true)
+        if let output = arguments.value("json") { try data.write(to: URL(fileURLWithPath: output)) }
+        print(String(decoding: data, as: UTF8.self))
     case "detect":
         guard let path = arguments.positional.first else {
             throw DetectorError("detect needs a video path")

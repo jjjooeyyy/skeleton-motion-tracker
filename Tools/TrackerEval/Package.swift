@@ -5,15 +5,16 @@ let package = Package(
     name: "TrackerEval",
     platforms: [.macOS(.v13)],
     products: [.executable(name: "tracker-eval", targets: ["TrackerEval"])],
-    dependencies: [.package(path: "../..")],
+    dependencies: [.package(name: "Tracker", path: "../..")],
     targets: [
         .executableTarget(
             name: "TrackerEval",
             dependencies: [
-                .product(name: "SkeletonMotionTracker", package: "skeleton-motion-tracker"),
-                .product(name: "TrackerCore", package: "skeleton-motion-tracker")
+                .product(name: "SkeletonMotionTracker", package: "Tracker"),
+                .product(name: "TrackerCore", package: "Tracker")
             ]
-        )
+        ),
+        .testTarget(name: "TrackerEvalTests", dependencies: ["TrackerEval"])
     ],
     cxxLanguageStandard: .cxx17
 )

@@ -2,3 +2,4 @@
 build/
 tracker-eval-out/
 research/
+__pycache__/

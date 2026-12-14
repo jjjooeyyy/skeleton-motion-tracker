@@ -191,12 +191,12 @@ identity (`README.md:95-96`).
 ```mermaid
 flowchart TD
     V["Video file"] --> R["AVAssetReader<br/>32BGRA, no copy"]
-    R --> P["VNImageRequestHandler<br/>orientation up"]
+    R --> P["VNImageRequestHandler<br/>track orientation"]
     P --> Q["VNDetectHumanBodyPoseRequest"]
     Q --> M["Map Vision joints to tracker IDs<br/>flip y, drop zero confidence"]
     M --> F["name.detected.txt<br/>replay fixture, expected index -1"]
     M --> S["name.detected.json<br/>sidecar: per-frame detection ms,<br/>groundTruth none"]
-    F --> X["measure: build STFrame per tick,<br/>derive crop and interior, call st_select"]
+    F --> X["measure: build STFrame per tick,<br/>derive crop and interior, call st_select_detailed"]
     S --> X
     X --> J["metrics.json<br/>locks, withheld ticks, switch proxy,<br/>tracker latency"]
     X --> K["stream.json<br/>locked subject joints per tick"]
@@ -209,16 +209,12 @@ flowchart TD
   (`Detector.swift:140-146`).
 - One decoded frame becomes one tick, and the expectation slot stays `-1`
   because a detected clip has no ground truth (`Detector.swift:153-156`).
-- `measure` rebuilds `STFrame` values (`Measure.swift:142-151`), derives the
-  crop the replay CLI would derive (`Measure.swift:312-322`) and times each
-  `st_select` call (`Measure.swift:155-163`).
-- Lock acquisitions and losses are read from the lock state around the call
-  (`Measure.swift:154`, `Measure.swift:168-178`). A tick counts as usable when
-  the core refreshed its last usable time on that call
-  (`Measure.swift:166`).
-- Unselected ticks are split into acquisition, withheld without a candidate and
-  withheld as ambiguous (`Measure.swift:181-192`). The candidate test mirrors
-  the core instead of reading it (`Measure.swift:334-339`).
+- `measure` rebuilds frames, derives the viewport crop and times `st_select_detailed`.
+  Acquisition and loss come from lock transitions. Per-tick usability, side
+  correction, required-side completeness and rejection reasons come from
+  `STDecision`. Geometry rejection is distinct from competitive ambiguity.
+- `--exercise` selects the required landmarks. Partial selections count
+  towards selection coverage but do not count as complete frames.
 - Identity switches are a proxy: a centre jump above `--jump-ratio` (default
   0.35) of the previous body box diagonal, or a scale change beyond
   `--scale-jump` (default 1.25). The box uses the torso only when its previous
