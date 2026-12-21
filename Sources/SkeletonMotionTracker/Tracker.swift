@@ -375,6 +375,23 @@ public struct SubjectTap: Sendable {
                                                         crop: crop, interior: interior, at: now) { return result }
         }
         guard let (index, current) = hits.first else {
+            // A crowd can hide the tapped subject for two capture ticks.
+            // Wait only in empty space. A nearby weak torso or an earlier
+            // candidate vetoes this path. Require two aligned hits afterwards.
+            if tracker.acquisitionExercise == .pushUp, anchor == nil,
+               let firstTime, now - firstTime <= 0.05, frames.count > 1,
+               strict.isEmpty, !compressed, frames.allSatisfy({ frame in
+                   guard frame.width > 0, frame.height > 0 else { return false }
+                   let aspect = frame.width / frame.height
+                   return [(Joint.leftShoulder, Joint.leftHip), (.rightShoulder, .rightHip)].allSatisfy { a, b in
+                       guard let s = frame[a], let h = frame[b] else { return false }
+                       let span = hypot((s.x - h.x) * aspect, s.y - h.y)
+                       return hypot((x - (s.x + h.x) / 2) * aspect, y - (s.y + h.y) / 2) > max(0.06, span * 0.6)
+                   }
+               }) {
+                finished = false
+                return nil
+            }
             // Wait through one empty initial detection. A later candidate
             // must still repeat before it can seed a lock.
             if anchor == nil, firstTime == now,

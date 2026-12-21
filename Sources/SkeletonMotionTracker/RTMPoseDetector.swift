@@ -13,6 +13,7 @@ public final class RTMPoseDetector {
     private let personInput: CVPixelBuffer?
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let input: CVPixelBuffer
+    private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let people = VNDetectHumanRectanglesRequest()
 
     /// Load a compiled RTMPose-X model off the capture thread.
@@ -101,7 +102,7 @@ public final class RTMPoseDetector {
         let background = CIImage(color: CIColor(red: gray, green: gray, blue: gray))
         let padded = source.transformed(by: transform).composited(over: background)
         context.render(padded, to: input, bounds: CGRect(x: 0, y: 0, width: 416, height: 416),
-                       colorSpace: CGColorSpaceCreateDeviceRGB())
+                       colorSpace: colorSpace)
         let features = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)])
         let result = try model.prediction(from: features)
         guard let boxes = result.featureValue(for: "boxes")?.multiArrayValue,
@@ -216,11 +217,41 @@ public final class RTMPoseDetector {
     /// Clear crop history when switching camera or video.
     public func reset() { recent.removeAll() }
 
+    // The serial caller waits before returning, including on inference failure.
+    // Only the worker accesses the Vision request during a consensus frame.
+    private final class RectangleJob: @unchecked Sendable {
+        private let group = DispatchGroup()
+        private var result: Result<[CGRect], Error>?
+
+        init(_ work: @escaping () throws -> [CGRect]) {
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                self.result = Result { try work() }
+            }
+        }
+
+        func wait() { group.wait() }
+        func boxes() throws -> [CGRect] {
+            wait()
+            guard let result else { throw Failure.invalidOutput }
+            return try result.get()
+        }
+    }
+
+    static func canRefine(_ pose: Frame) -> Bool {
+        [Joint.leftShoulder, .leftHip, .rightShoulder, .rightHip].allSatisfy {
+            (pose[$0]?.confidence ?? 0) >= 0.5
+        }
+    }
+
     /// Supply top-left pixel boxes, or use the configured person detector.
     /// Explicit boxes disable crop history and automatic fallback.
     public func detect(_ buffer: CVPixelBuffer, timestamp: Double, boxes: [CGRect]? = nil) throws -> [Frame] {
         let source = CIImage(cvPixelBuffer: buffer)
         let size = source.extent.size
+        let vision = consensus && boxes == nil ? RectangleJob {
+            try self.visionBoxes(buffer, size: size)
+        } : nil
+        defer { vision?.wait() }
         var candidates = boxes ?? []
         if boxes == nil {
             if let personModel, let personInput {
@@ -238,7 +269,7 @@ public final class RTMPoseDetector {
                                               tx: -crop.minX * scale, ty: (crop.maxY - size.height) * scale)
             context.render(source.transformed(by: transform), to: input,
                            bounds: CGRect(x: 0, y: 0, width: 288, height: 384),
-                           colorSpace: CGColorSpaceCreateDeviceRGB())
+                           colorSpace: colorSpace)
             let features = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)])
             let result = try model.prediction(from: features)
             guard let x = result.featureValue(for: "simcc_x")?.multiArrayValue,
@@ -285,8 +316,8 @@ public final class RTMPoseDetector {
             kept = [fresh]
         }
         recent = kept
-        guard consensus, !kept.isEmpty else { return kept.map(\.pose) }
-        let rectangles = try visionBoxes(buffer, size: size)
+        guard let vision, kept.contains(where: { Self.canRefine($0.pose) }) else { return kept.map(\.pose) }
+        let rectangles = try vision.boxes()
         let alternatives = try (rectangles.isEmpty ? [source.extent] : rectangles).compactMap {
             try measure($0, since: timestamp)?.pose
         }

@@ -111,6 +111,15 @@ struct SkeletonWindow: Sendable {
         guard samples.count >= 4 else { return nil }
         let xs = samples.map(\.x).sorted(), ys = samples.map(\.y).sorted()
         let median = SIMD2(xs[xs.count / 2], ys[ys.count / 2])
+        // A newly selected hand has little history. During elbow flexion
+        // the detector can pull the wrist up from the floor. Use the lower
+        // edge only for a compact, continuous cluster, after both slide checks.
+        if observations.count <= 6, samples.count == observations.count,
+           frames.dropLast(gap).suffix(observations.count).allSatisfy({ $0[wrist] != nil }),
+           (xs.last! - xs[0]) * aspect < 0.10 * length,
+           ys.last! - ys[0] < 0.12 * length {
+            return SIMD2(median.x, min(ys.last!, median.y + 0.06 * length))
+        }
         let localSamples = samples.suffix(3)
         // Hand slides mostly follow the floor. Vertical jitter increases
         // when the elbow folds, so use the longer history for height.
