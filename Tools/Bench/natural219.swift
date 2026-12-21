@@ -36,10 +36,20 @@ for line in try String(contentsOfFile: "labels", encoding: .utf8).split(separato
                 return Frame(width: f.width, height: f.height, timestamp: f.timestamp, samples: points)
             }
             let result: TrackingResult?
-            if !active && i >= tap {
+            if !active && gesture.finished {
+                // A rejected tap is terminal. Keep emitting missed events.
+                result = nil
+            } else if !active && i >= tap {
                 result = gesture.update(&tracker, in: frames, requiring: required,
                                         crop: region, interior: region, at: tick.now)
                 active = result != nil
+                // Keep the original frame trace on stdout. Repeated events can
+                // share one physical tap, identified by clip, subject and tap.
+                let state = active ? "locked" : (gesture.finished ? "rejected" : "pending")
+                let audit = [clip, subject[0], mode, String(visible), String(tap), subject[4],
+                             subject[5], String(i), String(frames.count), state,
+                             String(result?.detectionIndex ?? -1)]
+                FileHandle.standardError.write(Data((audit.joined(separator: " ") + "\n").utf8))
             } else {
                 result = tracker.track(frames, requiring: required, crop: region, interior: region, at: tick.now)
             }
