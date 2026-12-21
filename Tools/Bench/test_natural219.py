@@ -91,5 +91,26 @@ class WristAudit(unittest.TestCase):
                 self.assertEqual(row["wristStatus"] == "inside", float(row["error"]) <= 0.10)
 
 
+class FrameLabels(unittest.TestCase):
+    def test_clear_replay(self):
+        points = [line.split() for line in Path("p4/points").read_text().splitlines()]
+        keys = {tuple(row[:3]) for row in points}
+        self.assertEqual(len(keys), 150)
+        for run, successes in (("orig", 12), ("alt", 17)):
+            old = [r for r in map(str.split, Path(f"p3/{run}/trace").read_text().splitlines())
+                   if r[2] == "C"]
+            new = list(map(str.split, Path(f"p4/{run}/trace").read_text().splitlines()))
+            self.assertEqual(len(new), 450)
+            self.assertEqual(len(old), len(new))
+            for a, b in zip(old, new):
+                self.assertIn((b[0], b[1], b[4]), keys)
+                self.assertEqual(a[:8] + a[9::2], b[:8] + b[9::2])
+            with Path(f"p4/{run}/events.csv").open() as stream:
+                events = list(csv.DictReader(stream))
+            self.assertEqual(len(events), 75)
+            recovered = Counter(e["mode"] for e in events if e["recoveryFrame"])
+            self.assertEqual(recovered, Counter(auto=6, tap=successes, preview=successes))
+
+
 if __name__ == "__main__":
     unittest.main()
