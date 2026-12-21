@@ -124,7 +124,14 @@ struct SkeletonWindow: Sendable {
         // Hand slides mostly follow the floor. Vertical jitter increases
         // when the elbow folds, so use the longer history for height.
         let localX = localSamples.map(\.x).sorted()[1]
-        let localY = localSamples.map(\.y).sorted()[1]
+        // With a short projected torso a single pixel can move the median.
+        // Average only tight, confident clusters in a front view.
+        let heights = localSamples.map(\.y).sorted()
+        let opposite: Joint = wrist == .leftWrist ? .rightShoulder : .leftShoulder
+        let frontal = recent[opposite].map { $0.confidence >= 0.7 && abs($0.x - a.x) * aspect > length } ?? false
+        let compact = heights[2] - heights[0] < 0.06 * length
+        let localY = frontal && compact && localSamples.allSatisfy({ $0.confidence >= 0.7 })
+            ? heights.reduce(0, +) / 3 : heights[1]
         let stableHeight = abs(localY - median.y) < 0.04 * length
         let driftX = abs(localX - median.x) * aspect > 0.01 * length
         return SIMD2(driftX ? 0.5 * (median.x + localX) : median.x,

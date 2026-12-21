@@ -140,6 +140,20 @@ public struct SubjectTracker: Sendable {
                (right && near(.rightShoulder, 0.12) && (left || near(.rightHip, 0.08)))
     }
 
+    private static func stableSupport(_ prior: Frame, _ current: Frame, _ region: Region) -> Bool {
+        guard prior.width == current.width, prior.height == current.height else { return false }
+        for (shoulder, wrist) in [(Joint.leftShoulder, Joint.leftWrist), (.rightShoulder, .rightWrist)] {
+            guard let a = prior[shoulder], let b = current[shoulder],
+                  let u = prior[wrist], let v = current[wrist],
+                  [a, b, u, v].allSatisfy({ region.contains($0) && $0.confidence >= 0.7 }),
+                  u.y > a.y, v.y > b.y,
+                  hypot((u.x - v.x) * prior.width, (u.y - v.y) * prior.height) <= 0.02 * prior.height,
+                  hypot((a.x - b.x) * prior.width, (a.y - b.y) * prior.height) <= 0.04 * prior.height
+            else { return false }
+        }
+        return true
+    }
+
     /// Use exercise motion to choose a subject when several people are
     /// visible before acquisition. A solo subject acquires as usual.
     public init(acquisitionExercise: PoseQualityAnalyzer.Exercise? = nil) {
@@ -182,8 +196,32 @@ public struct SubjectTracker: Sendable {
         let returns = extended ? frames.indices.filter { supportedReturn(frames[$0], inside: interior) } : []
         let inputs = seedIndex.map { [frames[$0].raw] } ?? frames.map(\.raw)
         let required = landmarks.map(\.rawValue)
+        // A foreshortened hip can jump across the shoulders as the chest
+        // descends. Retry only a solo auto lock with both planted arms intact.
+        let prior = lock
         var index = st_select_detailed(&lock, inputs, inputs.count, required, required.count,
                                        crop.raw, interior.raw, now, &decision)
+        if decision.reason == ST_GEOMETRY_REJECTED, acquisitionExercise == .pushUp,
+           !tappedPushUp, held, frames.count == 1, prior.hasUsableTime,
+           elapsed > 0, elapsed <= 0.05, now - prior.neighborAt > 0.30 || prior.neighborAt == 0 {
+            let previous = Frame(raw: prior.previous)
+            let current = frames[0]
+            if Self.stableSupport(previous, current, interior) {
+                var retry = prior
+                for joint in [Joint.leftHip, .rightHip] where (previous[joint]?.confidence ?? 0) < 0.45 {
+                    retry.matchedJoints &= ~(1 << joint.rawValue)
+                }
+                var candidate = STDecision()
+                if retry.matchedJoints != prior.matchedJoints,
+                   st_select_detailed(&retry, inputs, 1, required, required.count,
+                                      crop.raw, interior.raw, now, &candidate) == 0,
+                   candidate.usable, !candidate.swapped {
+                    lock = retry
+                    decision = candidate
+                    index = 0
+                }
+            }
+        }
         // Keep all crowd checks. Only commit a usable match that also
         // uniquely satisfies the planted-hand constraint.
         if let saved, decision.reason != ST_INVALID_INPUT,
