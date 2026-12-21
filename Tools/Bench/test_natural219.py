@@ -1,6 +1,7 @@
 """Offline regression checks. Run from research/cache/219 after both replays."""
+import csv
 import unittest
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 
@@ -53,6 +54,41 @@ class TapAudit(unittest.TestCase):
         def automatic(path):
             return [line for line in Path(path).read_text().splitlines() if line.split()[3] == "auto"]
         self.assertEqual(automatic("trace"), automatic("p2/alt/trace"))
+
+
+class WristAudit(unittest.TestCase):
+    def test_frozen_scores(self):
+        for run, baseline in [("orig", Path(".")), ("alt", Path("p2/alt"))]:
+            for name in ("trace", "events.csv"):
+                self.assertEqual((Path("p3") / run / name).read_bytes(), (baseline / name).read_bytes())
+
+    def test_failed_returns(self):
+        root = Path("p3/alt")
+        with (root / "events.csv").open() as f:
+            failures = {(r["event"], r["mode"]) for r in csv.DictReader(f)
+                        if r["grade"] == "C" and r["mode"] != "auto" and not r["recoveryFrame"]}
+        self.assertEqual(len(failures), 34)
+        audits = defaultdict(dict)
+        with (root / "wrist.csv").open() as f:
+            for row in csv.DictReader(f):
+                key = row["subject"] + "@" + row["visible"]
+                mode = row.pop("mode")
+                if (key, mode) in failures:
+                    audits[mode][key, int(row["dt"])] = row
+        self.assertEqual(audits["tap"], audits["preview"])
+        self.assertEqual(len(audits["tap"]), 102)
+        visible = [r for (_, dt), r in audits["tap"].items() if dt >= 0]
+        self.assertEqual(Counter(r["wristStatus"] for r in visible),
+                         {"inside": 14, "outside": 50, "noPose": 4})
+        for row in visible:
+            self.assertEqual(row["swapped"], "false")
+            self.assertGreater(float(row["oppositeError"]), 0.10)
+            if row["wristStatus"] == "noPose":
+                self.assertEqual(row["reason"], "geometryRejected")
+                self.assertEqual(row["measured"], "false")
+            else:
+                self.assertGreaterEqual(float(row["confidence"]), 0.30)
+                self.assertEqual(row["wristStatus"] == "inside", float(row["error"]) <= 0.10)
 
 
 if __name__ == "__main__":

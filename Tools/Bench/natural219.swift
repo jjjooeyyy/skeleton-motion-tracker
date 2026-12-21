@@ -4,6 +4,10 @@ import SkeletonMotionTracker
 // Run from the frozen cache directory. Each subject gets an independent tracker.
 let region = Region(x: 0, y: 0, width: 1, height: 1)
 let required: [Landmark] = [.shoulder, .hip, .knee]
+// Optional diagnostics only. Never feed evidence from a different wrist or
+// an unverified detection back into the frozen score.
+let auditWrist = CommandLine.arguments.contains("--wrist-audit")
+var audit = ["subject,visible,mode,dt,reason,matches,selected,torsoError,wristStatus,confidence,error,oppositeError,measured,swapped"]
 var subject = [String]()
 for line in try String(contentsOfFile: "labels", encoding: .utf8).split(separator: "\n") {
     if line.first == "#" { continue }
@@ -75,9 +79,34 @@ for line in try String(contentsOfFile: "labels", encoding: .utf8).split(separato
                 reference[j] + (reference[j+2]-reference[j])*Double(dt)/3
             }
             let e = dt < 0 ? Double.infinity : error(result?.pose?[wrist], coordinate(4), coordinate(5))
+            if auditWrist {
+                let pose = result?.pose
+                let shoulder = pose?[nearLeft ? .leftShoulder : .rightShoulder]
+                let hip = pose?[nearLeft ? .leftHip : .rightHip]
+                let torso = max(error(shoulder, reference[0], reference[1]),
+                                error(hip, reference[2], reference[3]))
+                let point = pose?[wrist]
+                let status: String
+                if dt < 0 { status = "hidden" }
+                else if pose == nil { status = "noPose" }
+                else if point == nil { status = "missing" }
+                else if !e.isFinite { status = "lowConfidence" }
+                else { status = e <= 0.10 ? "inside" : "outside" }
+                let other = pose?[nearLeft ? .leftWrist : .rightWrist]
+                let opposite = dt < 0 ? Double.infinity : error(other, coordinate(4), coordinate(5))
+                let row = [subject[0], fields[1], mode, String(dt), result?.reason.rawValue ?? "inactive",
+                           String(matches.count), String(result?.detectionIndex ?? -1), String(torso),
+                           status, String(point?.confidence ?? 0), String(e), String(opposite),
+                           String(measured), String(result?.swapped ?? false)]
+                audit.append(row.joined(separator: ","))
+            }
             print(subject[0], visible, fields[2], mode, dt, lock.map(String.init) ?? "-", acquired, lost,
                   matches.count == 1 ? matches[0] : -1, result?.detectionIndex ?? -1,
                   e, measured && result?.swapped == false)
         }
     }
+}
+
+if auditWrist {
+    try (audit.joined(separator: "\n") + "\n").write(toFile: "wrist.csv", atomically: true, encoding: .utf8)
 }
