@@ -1,4 +1,4 @@
-"""Convert a fixed prefix of PoseTrack18 validation annotations. No images needed."""
+"""Convert a fixed prefix of PoseTrack18 annotations. No images needed."""
 import argparse
 from collections import defaultdict
 import json
@@ -90,6 +90,11 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("output", type=Path)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--all-clips", action="store_true", help="all training and validation files")
+    group.add_argument("--occlusion", action="store_true", help="Phase 2.4, training files 551–593")
+    group.add_argument("--reid", action="store_true", help="Phase 2.3 final check, training files 401–550")
+    group.add_argument("--audit", action="store_true", help="Phase 2.3 holdout, training files 101–400")
+    group.add_argument("--challenge", action="store_true", help="first 100 training files for Phase 2.3")
     group.add_argument("--independent", action="store_true", help="final validation files 104–170")
     group.add_argument("--fresh", action="store_true", help="validation files 74–103")
     group.add_argument("--holdout", action="store_true", help="use separate validation files 41–70")
@@ -99,11 +104,23 @@ if __name__ == "__main__":
         start, end = 73, 103
     if args.independent:
         start, end = 103, 170
+    partition = "train/" if args.challenge or args.audit or args.reid or args.occlusion else "val/"
+    if args.challenge:
+        start, end = 0, 100
+    if args.audit:
+        start, end = 100, 400
+    if args.reid:
+        start, end = 400, 550
+    if args.occlusion:
+        start, end = 550, 593
+    if args.all_clips:
+        partition = ("train/", "val/")
+        start, end = 0, 763
     args.output.mkdir(parents=True, exist_ok=False)
     seen = used = 0
     with tarfile.open(args.archive, "r|") as archive:
         for item in archive:
-            if item.isfile() and item.name.startswith("val/") and item.name.endswith(".json"):
+            if item.isfile() and item.name.startswith(partition) and item.name.endswith(".json"):
                 seen += 1
                 if seen <= start:
                     continue
@@ -111,5 +128,5 @@ if __name__ == "__main__":
                 if seen == end:
                     break
     if seen != end or not used:
-        raise ValueError(f"expected validation files through {end}")
+        raise ValueError(f"expected {partition} files through {end}")
     print("videos", seen - start, "usable", used)

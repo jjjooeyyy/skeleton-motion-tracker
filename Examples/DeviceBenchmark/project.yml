@@ -1,0 +1,27 @@
+name: TrackerDeviceBenchmark
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  Tracker:
+    path: ../..
+targets:
+  TrackerDeviceBenchmark:
+    type: application
+    platform: iOS
+    sources:
+      - Benchmark.swift
+      - CameraBenchmark.swift
+      - path: ../../research/phase217/RTMPoseX.mlpackage
+        optional: true
+      - path: ../../research/phase217/People.mlpackage
+        optional: true
+    dependencies:
+      - package: Tracker
+        product: SkeletonMotionTracker
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liftwise.trackerbenchmark
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: Measure camera and pose processing performance on this device.
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES

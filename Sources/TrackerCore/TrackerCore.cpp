@@ -100,6 +100,75 @@ double matchCost(const STLock &lock, const STFrame &frame, uint32_t matchJoints,
 constexpr unsigned trunk[] = {ST_SHOULDER, ST_HIP,
                               ST_LANDMARK_COUNT + ST_SHOULDER, ST_LANDMARK_COUNT + ST_HIP};
 
+// Short-lived pose reference. Compare in torso units so translation and
+// uniform zoom do not change the signature. Never emit reference samples.
+constexpr unsigned signatureMinimum = 10;
+struct TorsoSpace {
+    double x, y, length;
+};
+
+TorsoSpace torsoSpace(const STFrame &f, uint32_t mask) {
+    if ((mask & torso) != torso) return {};
+    for (auto j : trunk) if (f.samples[j].confidence < acquireQuality) return {};
+    const auto &p = f.samples;
+    const double sx = (p[0].x + p[6].x) * f.width / 2;
+    const double sy = (p[0].y + p[6].y) * f.height / 2;
+    const double hx = (p[3].x + p[9].x) * f.width / 2;
+    const double hy = (p[3].y + p[9].y) * f.height / 2;
+    const double length = std::hypot(hx - sx, hy - sy);
+    if (length < 0.05 * f.height) return {};
+    return {(sx + hx) / 2, (sy + hy) / 2, length};
+}
+
+double signatureError(const STFrame &ref, TorsoSpace a, const STFrame &f,
+                      uint32_t mask, TorsoSpace b, unsigned minimum) {
+    double sum = 0;
+    unsigned n = 0;
+    for (unsigned j = 0; j < 2 * ST_LANDMARK_COUNT; ++j) {
+        if (!(ref.present & mask & bit(j))) continue;
+        const auto &p = ref.samples[j];
+        const auto &q = f.samples[j];
+        if (std::min(p.confidence, q.confidence) < acquireQuality) continue;
+        const double dx = (p.x * ref.width - a.x) / a.length - (q.x * f.width - b.x) / b.length;
+        const double dy = (p.y * ref.height - a.y) / a.length - (q.y * f.height - b.y) / b.length;
+        sum += std::hypot(dx, dy);
+        ++n;
+    }
+    return n >= minimum ? sum / n : std::numeric_limits<double>::infinity();
+}
+
+// Only relax spatial limits when every measurable torso shrank sharply.
+// A single smaller bystander is insufficient evidence of a camera change.
+bool possibleZoomOut(const STFrame *frames, size_t count, STRegion interior,
+                     const STFrame &ref, TorsoSpace a) {
+    // Do not suppress normal matching if the reference itself could
+    // never satisfy the minimum number of reliable shared joints.
+    unsigned reliable = 0;
+    for (unsigned j = 0; j < 2 * ST_LANDMARK_COUNT; ++j)
+        if ((ref.present & bit(j)) && ref.samples[j].confidence >= acquireQuality) ++reliable;
+    if (reliable < signatureMinimum) return false;
+    unsigned smaller = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const auto &f = frames[i];
+        if (f.width != ref.width || f.height != ref.height) return false;
+        uint32_t mask = f.present & torso;
+        for (auto j : trunk) if (!st_sample_is_visible(f.samples[j], interior)) mask &= ~bit(j);
+        const auto b = torsoSpace(f, mask);
+        if (!b.length) {
+            // A partly hidden target may still have one full-length side.
+            for (unsigned side : {0u, unsigned(ST_LANDMARK_COUNT)}) {
+                const auto pair = bit(side + ST_SHOULDER) | bit(side + ST_HIP);
+                if ((mask & pair) == pair && imageBounds(f, pair).diagonal() >= minScaleRatio * a.length)
+                    return false;
+            }
+            continue;
+        }
+        if (b.length >= minScaleRatio * a.length) return false;
+        ++smaller;
+    }
+    return smaller >= 3;
+}
+
 double torsoDistance(const STSample *reference, const STFrame &frame, uint32_t visible) {
     double total = 0;
     unsigned n = 0;
@@ -137,6 +206,48 @@ void rememberNeighbor(STLock &lock, const STFrame *frames, size_t count, size_t 
             lock.neighborAt = now;
         }
     }
+}
+
+// When shoulders or hips disappear, the remaining torso span can be too
+// small to estimate motion. Require a coherent translation on both sides.
+double partialBodyCost(const STLock &lock, const STFrame &frame, uint32_t mask, double now) {
+    const auto reject = std::numeric_limits<double>::infinity();
+    const auto &prior = lock.previous;
+    if (!lock.hasUsableTime || now <= lock.lastUsableAt || now - lock.lastUsableAt > 0.10 ||
+        prior.width != frame.width || prior.height != frame.height) return reject;
+    const auto shared = mask & lock.matchedJoints;
+    const auto core = shared & torso;
+    constexpr auto shoulders = bit(ST_SHOULDER) | bit(ST_SHOULDER + ST_LANDMARK_COUNT);
+    constexpr auto hips = bit(ST_HIP) | bit(ST_HIP + ST_LANDMARK_COUNT);
+    if (!core || ((core & shoulders) && (core & hips))) return reject;
+    const double span = imageBounds(prior, shared).diagonal();
+    if (span < 0.12 * frame.height) return reject;
+    double dx = 0, dy = 0;
+    unsigned sides[2]{};
+    for (unsigned j = 0; j < 2 * ST_LANDMARK_COUNT; ++j) {
+        if (!(shared & bit(j))) continue;
+        const auto &a = prior.samples[j];
+        const auto &b = frame.samples[j];
+        if (std::min(a.confidence, b.confidence) < 0.7) return reject;
+        dx += (b.x - a.x) * frame.width;
+        dy += (b.y - a.y) * frame.height;
+        ++sides[j / ST_LANDMARK_COUNT];
+    }
+    const unsigned n = sides[0] + sides[1];
+    if (n < 5 || std::min(sides[0], sides[1]) < 2) return reject;
+    dx /= n;
+    dy /= n;
+    const double shift = std::hypot(dx, dy) / span;
+    if (shift > 0.18) return reject;
+    double worst = 0;
+    for (unsigned j = 0; j < 2 * ST_LANDMARK_COUNT; ++j) {
+        if (!(shared & bit(j))) continue;
+        const auto &a = prior.samples[j];
+        const auto &b = frame.samples[j];
+        worst = std::max(worst, std::hypot((b.x - a.x) * frame.width - dx,
+                                          (b.y - a.y) * frame.height - dy) / span);
+    }
+    return worst <= 0.08 ? 0.45 + shift + 3 * worst : reject;
 }
 
 // A nearby bystander can line up with one shoulder. In crowds compare
@@ -381,6 +492,35 @@ STFrame swappedSides(const STFrame &frame) {
     return out;
 }
 
+// Re-evaluate a finite direct match when both bilateral torso pairs
+// support a label exchange. A partial or near-collinear pose keeps the
+// existing cost path. This cannot infer the anatomical side at acquisition.
+bool bilateralSwapEvidence(const STLock &lock, const STFrame &frame, uint32_t mask, double now) {
+    const auto &prior = lock.previous;
+    if ((mask & lock.matchedJoints & torso) != torso ||
+        frame.width != prior.width || frame.height != prior.height ||
+        !lock.hasUsableTime || now <= lock.lastUsableAt || now - lock.lastUsableAt > 0.12) return false;
+    const auto basis = torsoSpace(prior, lock.matchedJoints);
+    if (!basis.length) return false;
+    auto displacement = [&](unsigned a, unsigned b) {
+        return std::hypot((prior.samples[a].x - frame.samples[b].x) * frame.width,
+                          (prior.samples[a].y - frame.samples[b].y) * frame.height);
+    };
+    for (unsigned side0 : {unsigned(ST_SHOULDER), unsigned(ST_HIP)}) {
+        const auto side1 = side0 + ST_LANDMARK_COUNT;
+        const auto &a = frame.samples[side0];
+        const auto &b = frame.samples[side1];
+        if (std::min(a.confidence, b.confidence) < acquireQuality ||
+            std::hypot((a.x - b.x) * frame.width, (a.y - b.y) * frame.height) < 0.10 * basis.length)
+            return false;
+        const auto direct = displacement(side0, side0) + displacement(side1, side1);
+        const auto exchanged = displacement(side0, side1) + displacement(side1, side0);
+        if (exchanged > 0.35 * basis.length || direct - exchanged < 0.16 * basis.length)
+            return false;
+    }
+    return true;
+}
+
 // Screen extreme 2D foreshortening or inconsistent detections, not form.
 // Keep original measurements and identity. Missing chains remain unassessed.
 uint32_t suspectBends(const STFrame &frame, uint32_t visible) {
@@ -467,6 +607,12 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
         return -1;
     }
     const bool locked = held;
+    const auto &ref = lock->identity;
+    const double age = now - lock->identityAt;
+    const auto basis = held && count > 1 && age > 0 && age <= 0.35
+        ? torsoSpace(ref, ref.present) : TorsoSpace{};
+    const bool zoom = basis.length && age <= 0.16 && count >= 3 &&
+        possibleZoomOut(frames, count, interior, ref, basis);
     double best = std::numeric_limits<double>::infinity();
     double runnerUp = best;
     ptrdiff_t selected = -1;
@@ -511,7 +657,15 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
                         p.x += lock->vx * dt / frame.width;
                         p.y += lock->vy * dt / frame.height;
                     }
-                    if (torsoDistance(own, frame, matchJoints) > 0.06 * scale) continue;
+                    const double residual = torsoDistance(own, frame, matchJoints) / scale;
+                    if (residual > 0.06) {
+                        // The target can move through the neighbor's previous
+                        // position. Require both trajectory and limb agreement.
+                        if (residual > 0.15 || !basis.length || age > 0.15) continue;
+                        const auto b = torsoSpace(frame, matchJoints);
+                        if (!b.length || signatureError(ref, basis, frame, matchJoints, b, signatureMinimum) > 0.20)
+                            continue;
+                    }
                 }
             }
         }
@@ -523,19 +677,20 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
         const double score = acquired ? geometricScore(side.mean, bounds)
                                       : -std::numeric_limits<double>::infinity();
         // A partial body stays selectable, but loses to any complete required side.
-        // Direct identity wins. A full left/right exchange is tried only after it fails,
-        // and the stored pose keeps the lock's original sides.
+        // The stored pose keeps the lock's original sides when a whole-body exchange is supported.
         double cost = locked ? matchCost(*lock, frame, matchJoints, now)
                              : (acquired ? (complete ? -score : -score + 1000) : -score);
         if (locked && count > 1) cost = crowdCost(*lock, frame, matchJoints, now, cost);
+        if (locked && count > 1 && (!std::isfinite(cost) || cost > 1.5))
+            cost = std::min(cost, partialBodyCost(*lock, frame, matchJoints, now));
         STFrame stored = frame;
         uint32_t storedMask = matchJoints;
-        if (locked && !std::isfinite(cost)) {
+        if (locked && (!std::isfinite(cost) || bilateralSwapEvidence(*lock, frame, matchJoints, now))) {
             const STFrame mirror = swappedSides(frame);
             const uint32_t mirrorMask = swappedBits(matchJoints);
             double mirrored = matchCost(*lock, mirror, mirrorMask, now);
             if (count > 1) mirrored = crowdCost(*lock, mirror, mirrorMask, now, mirrored) + 0.4;
-            if (std::isfinite(mirrored)) {
+            if (std::isfinite(mirrored) && (!std::isfinite(cost) || mirrored + 0.04 < cost)) {
                 cost = mirrored;
                 swapped = true;
                 stored = mirror;
@@ -565,6 +720,25 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
         if (locked && count > 1 && !std::isfinite(cost) && !swapped) {
             cost = reappearanceCost(*lock, frame, matchJoints, now);
         }
+        if (basis.length && frame.width == ref.width && frame.height == ref.height) {
+            if (zoom) {
+                const auto b = torsoSpace(frame, matchJoints);
+                if (!b.length || !acquired || b.length < 0.4 * basis.length) continue;
+                cost = signatureError(ref, basis, frame, matchJoints, b, signatureMinimum);
+                stored = frame;
+                storedMask = matchJoints;
+                swapped = false;
+            } else if (std::isfinite(cost) && cost > 3.5) {
+                // Veto a weak spatial match only when both projected size
+                // and articulated pose disagree with the last reliable torso.
+                const auto b = torsoSpace(stored, storedMask);
+                if (b.length > maxScaleRatio * basis.length ||
+                    (b.length && b.length < minScaleRatio * basis.length)) {
+                    const double error = signatureError(ref, basis, stored, storedMask, b, 8);
+                    if (std::isfinite(error) && error > 0.55) continue;
+                }
+            }
+        }
         if (!std::isfinite(cost)) continue;
         if (cost < best) {
             runnerUp = best;
@@ -582,7 +756,9 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
 
     // A grace-expiry tick keeps the lock only when a candidate still passes the caps.
     // The failing candidate does not acquire in that same call.
-    if (selected < 0 || (locked && runnerUp - best < 0.12)) {
+    // Zoom scores are mean distances in torso units, not ordinary motion costs.
+    const double margin = zoom ? 0.03 : 0.12;
+    if (selected < 0 || (zoom && best > 0.18) || (locked && runnerUp - best < margin)) {
         lock->anchorMask = 0;
         if (selected >= 0) decision->reason = ST_AMBIGUOUS;
         else if (!count) decision->reason = ST_NO_DETECTIONS;
@@ -601,8 +777,16 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
         lock->anchorAt = now;
     }
     lock->needsSingleCandidate = false;
-    updateVelocity(*lock, selectedFrame, selectedMask, now);
+    if (zoom) {
+        // A camera jump is not body velocity. Discard old image coordinates.
+        lock->vx = lock->vy = 0;
+        std::fill_n(lock->recent, 2 * ST_LANDMARK_COUNT, STSample{});
+        std::fill_n(lock->neighbor, 4, STSample{});
+    } else {
+        updateVelocity(*lock, selectedFrame, selectedMask, now);
+    }
     if (lock->previous.width != selectedFrame.width || lock->previous.height != selectedFrame.height) {
+        lock->identity = {};
         std::fill_n(lock->recent, 2 * ST_LANDMARK_COUNT, STSample{});
         std::fill_n(lock->neighbor, 4, STSample{});
     }
@@ -611,6 +795,11 @@ ptrdiff_t st_select_detailed(STLock *lock, const STFrame *frames, size_t count,
         if (!usable && !(lock->matchedJoints & bit(j))) continue;
         lock->recent[j] = selectedFrame.samples[j];
         lock->seenAt[j] = now;
+    }
+    if (usable && torsoSpace(selectedFrame, selectedMask).length) {
+        lock->identity = selectedFrame;
+        lock->identity.present = selectedMask;
+        lock->identityAt = now;
     }
     lock->previous = selectedFrame;
     lock->matchedJoints = selectedMask;

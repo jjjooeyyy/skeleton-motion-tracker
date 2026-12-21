@@ -46,6 +46,8 @@ typedef struct {
     double anchorAt;
     double vx, vy; // Torso velocity in pixels per second for multi-person matching.
     bool needsSingleCandidate;
+    STFrame identity; // Last reliable full torso, visible joints only.
+    double identityAt;
     STSample neighbor[4];
     double neighborAt;
     STSample recent[2 * ST_LANDMARK_COUNT];

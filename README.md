@@ -1,11 +1,11 @@
 # Skeleton Motion Tracker
 
 C++17 subject tracking for 2D keypoints. The same core powers the replay CLI
-and the Swift package. The library accepts detections from a caller-supplied
-adapter and has no camera, model, SDK or runtime dependencies beyond the
-standard libraries.
+and the Swift package. The C++ core accepts caller-supplied detections and uses
+only the standard library. The Swift SDK also supports optional on-device
+Core ML inference with separately supplied models.
 
-[0.1.0 candidate](CHANGELOG.md) · [MIT License](LICENSE) · [Benchmarks](docs/BENCHMARKS.md) · [Phase 2.2 results](docs/PHASE2_2.md)
+[0.1.0 candidate](CHANGELOG.md) · [MIT License](LICENSE) · [Benchmarks](docs/BENCHMARKS.md) · [Phase 2.17 Core ML](docs/PHASE2_17.md) · [Phase 2.16 push-up replay](docs/PHASE2_16.md) · [Phase 2.15 image tracking](docs/PHASE2_15.md) · [Phase 2.14 wrist and lock recovery](docs/PHASE2_14.md) · [Phase 2.13 temporal taps](docs/PHASE2_13.md) · [Phase 2.12 tap replay](docs/PHASE2_12.md) · [Phase 2.11 target selection](docs/PHASE2_11.md) · [Phase 2.10 subject acquisition](docs/PHASE2_10.md) · [Phase 2.9 online validation](docs/PHASE2_9.md) · [Phase 2.8 camera and real-video pilot](docs/PHASE2_8.md) · [Phase 2.7 workout models](docs/PHASE2_7.md) · [Phase 2.6 TCN](docs/PHASE2_6.md) · [Phase 2.5 model](docs/PHASE2_5.md) · [Phase 2.4 results](docs/PHASE2_4.md) · [Phase 2.3 results](docs/PHASE2_3.md) · [Phase 2.2 results](docs/PHASE2_2.md)
 
 ## Swift quick start
 
@@ -69,15 +69,56 @@ let overlay = quality.display
   from learning. These are projected 2D proportions. Camera angle and rapid
   movement may trigger false alarms.
 - Only missing joints with two consecutive high-confidence measurements
-  can produce a separate `.predicted` display point. Linear prediction stops
+  can produce a separate `.predicted` display point. Prediction stops
   after 100 ms, at the crop boundary or beyond 0.08 image heights of travel.
-  With a visible upper arm, wrist prediction follows its midpoint plus
-  40% of the residual wrist velocity. A stationary or unavailable reference
-  falls back to wrist velocity alone.
-  Predictions never enter measurements, calibration or scoring.
+  Live wrist prediction combines torso and elbow translation with damped
+  wrist motion and forearm rotation. Without a moving reference it uses
+  wrist velocity alone.
+- On a reliable wrist return within 100 ms, `quality.wristCorrections`
+  can provide replacements for up to two missing display timestamps.
+  Apply only to matching timestamps in a playback or buffered display
+  for this stream and lock. A two-frame buffer adds about 67 ms at 30 fps.
+  Live output remains immediate. Corrections use measured endpoints,
+  including the return, and may exist even if extrapolation was withheld.
+  Neither output enters measurements, calibration or scoring.
 - Unusable frames, new locks, dimension changes, nonadvancing timestamps
   and gaps over 150 ms clear history. Call `reset()` when switching streams.
   Thresholds still need independent camera validation.
+
+## Exercise-specific wrist recovery
+
+Pass the current exercise from the workout screen. Start a new analyzer when
+the exercise changes. Squats use geometric recovery. Push-ups use a planted
+hand check with a specialized Core ML model for free wrist motion. Curls use
+the mixed-training model. Load models off the capture thread.
+
+```swift
+let exercise = PoseQualityAnalyzer.Exercise.pushUp
+let model = try WristTCN(exercise: exercise)
+var analyzer = PoseQualityAnalyzer(tcn: model, exercise: exercise)
+```
+
+## Core ML wrist TCN
+
+Load once off the capture thread on Apple platforms. Share the model and
+use one analyzer per stream. Pass each tracker result including misses.
+
+```swift
+let model = try WristTCN()
+var analyzer = PoseQualityAnalyzer(tcn: model)
+```
+
+This opt-in model uses the last 15–16 full-body frames and current visible
+joints. Check `temporalPredictions` for displayed estimates using inference.
+The geometric default remains active without a model. See
+[Phase 2.6](docs/PHASE2_6.md) for exercise-specific limitations.
+
+## Experimental temporal wrist model
+
+Use `PoseQualityAnalyzer(temporalWrist: true)` to blend local Swift inference
+with geometric display predictions near 30 fps. Read `quality.temporalPredictions`
+to see which displayed joints used the model. The default stays geometric.
+See [training and limitations](docs/PHASE2_5.md) before enabling.
 
 ## Build and replay
 

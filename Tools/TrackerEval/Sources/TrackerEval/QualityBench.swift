@@ -2,12 +2,28 @@ import Foundation
 import SkeletonMotionTracker
 
 struct QualityBench {
+    private let tcn: WristTCN?
+    private let exercise: PoseQualityAnalyzer.Exercise?
+    init(temporalWrist: Bool = false, tcn: WristTCN? = nil, exercise: PoseQualityAnalyzer.Exercise? = nil) {
+        self.exercise = exercise
+        totals.exercise = exercise?.rawValue
+        self.tcn = tcn
+        totals.coreML = tcn != nil
+        totals.temporalWrist = temporalWrist
+    }
+
     struct Totals: Codable {
+        var exercise: String?
+        var coreML = false
+        var temporalWrist = false
+        var modelTicks = 0, modelPairs = 0, modelRecovered = 0
         var videos = 0, ticks = 0, present = 0, correct = 0, wrong = 0, missed = 0
         var multiple = 0, correctMultiple = 0, unexpected = 0, switchesAway = 0
+        var longestWrongRun = 0, wrongRuns = 0
         var seedFailures = 0, originalLockWrong = 0, originalLockUnexpected = 0
         var originalLockPresent = 0, originalLockCorrect = 0, recovered = 0
         var gaps = 0, predictions = 0, accurate = 0, resumed = 0
+        var correctedPairs = 0, delayedRecovered = 0
         var crossingLabels = 0, crossingTicks = 0, crossingCorrect = 0, crossingWrong = 0
         var observedGaps = 0, identityRetained = 0, measuredReturns = 0
         var latencyP95Ms = 0.0
@@ -23,6 +39,8 @@ struct QualityBench {
     private struct Gap {
         let wrist: Joint
         let start: Int
+        var modelTicks = 0
+        var onTarget = true
         var predicted = true
         var accurate = true
     }
@@ -79,10 +97,12 @@ struct QualityBench {
             totals.crossingLabels += 1
         }
         var seen = [Joint: LastSeen]()
+        var wrongRun = 0
         var lastWrong = -1
         totals.videos += 1
         var tracker = SubjectTracker(), masked = SubjectTracker()
-        var analyzer = PoseQualityAnalyzer(), recovery = PoseQualityAnalyzer()
+        var analyzer = PoseQualityAnalyzer(temporalWrist: totals.temporalWrist, tcn: tcn, exercise: exercise)
+        var recovery = PoseQualityAnalyzer(temporalWrist: totals.temporalWrist, tcn: tcn, exercise: exercise)
         var gap: Gap?
         var lastCorrect = false
         var seedID: UInt64?
@@ -110,6 +130,13 @@ struct QualityBench {
                 }
                 times.append(Double(elapsed) / 1e6)
                 totals.ticks += 1
+                if expected >= 0 && !correct && result.detectionIndex != nil {
+                    if wrongRun == 0 { totals.wrongRuns += 1 }
+                    wrongRun += 1
+                    totals.longestWrongRun = max(totals.longestWrongRun, wrongRun)
+                } else {
+                    wrongRun = 0
+                }
                 if expected >= 0 {
                     totals.present += 1
                     if frames.count > 1 {
@@ -162,31 +189,54 @@ struct QualityBench {
             guard var g = gap else { continue }
             if i == g.start + 2 {
                 totals.gaps += 1
+                totals.modelTicks += g.modelTicks
+                if g.modelTicks == 2 { totals.modelPairs += 1 }
                 if g.predicted { totals.predictions += 1 }
                 if g.accurate { totals.accurate += 1 }
                 if match.detectionIndex == expected, case .smoothed = quality.display[g.wrist] {
                     totals.resumed += 1
-                    if g.accurate { totals.recovered += 1 }
+                    if g.accurate {
+                        totals.recovered += 1
+                        if g.modelTicks == 2 { totals.modelRecovered += 1 }
+                    }
+                    // Score return-time corrections separately. Both masked
+                    // ticks must still select the target.
+                    if g.onTarget, let points = quality.wristCorrections[g.wrist], points.count == 2 {
+                        totals.correctedPairs += 1
+                        var valid = true
+                        for (offset, p) in points.enumerated() {
+                            let source = ticks[g.start + offset]
+                            let original = try Self.frame(source.frames[source.expectedIndex])
+                            if p.timestamp != original.timestamp ||
+                                !Self.close(p.x, p.y, to: g.wrist, in: original) { valid = false }
+                        }
+                        if valid { totals.delayedRecovered += 1 }
+                    }
                 }
                 gap = nil
                 continue
             }
+            if match.detectionIndex != expected { g.onTarget = false }
+            if quality.temporalPredictions.contains(g.wrist) { g.modelTicks += 1 }
             let truth = frames[expected]
-            let left = g.wrist == .leftWrist
             if match.detectionIndex == expected,
-               case let .predicted(x, y, _) = quality.display[g.wrist],
-               let wrist = truth[g.wrist], let shoulder = truth[left ? .leftShoulder : .rightShoulder],
-               let hip = truth[left ? .leftHip : .rightHip] {
-                let aspect = truth.width / truth.height
-                let torso = hypot((shoulder.x - hip.x) * aspect, shoulder.y - hip.y)
-                let error = hypot((x - wrist.x) * aspect, y - wrist.y)
-                if torso <= 0 || error > 0.1 * torso { g.accurate = false }
+               case let .predicted(x, y, _) = quality.display[g.wrist] {
+                if !Self.close(x, y, to: g.wrist, in: truth) { g.accurate = false }
             } else {
                 g.predicted = false
                 g.accurate = false
             }
             gap = g
         }
+    }
+
+    private static func close(_ x: Double, _ y: Double, to joint: Joint, in truth: Frame) -> Bool {
+        let left = joint == .leftWrist
+        guard let wrist = truth[joint], let shoulder = truth[left ? .leftShoulder : .rightShoulder],
+              let hip = truth[left ? .leftHip : .rightHip] else { return false }
+        let aspect = truth.width / truth.height
+        let torso = hypot((shoulder.x - hip.x) * aspect, shoulder.y - hip.y)
+        return torso > 0 && hypot((x - wrist.x) * aspect, y - wrist.y) <= 0.1 * torso
     }
 
     static func jitter() throws -> Double {

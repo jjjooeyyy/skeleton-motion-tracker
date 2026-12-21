@@ -41,8 +41,13 @@ if __name__ == "__main__":
     parser.add_argument("scores", type=Path)
     parser.add_argument("--events", action="store_true", help="require crossing and observed gap checks")
     args = parser.parse_args()
+    quality = json.loads(args.quality.read_text())
+    if "delayedRecovered" in quality:
+        if not 0 <= quality["delayedRecovered"] <= quality["correctedPairs"] <= quality["resumed"] <= quality["gaps"] or not quality["gaps"]:
+            raise ValueError("inconsistent delayed counts")
+        print("INFO delayed display only", f'{quality["delayedRecovered"] / quality["gaps"]:.2%}')
     passed = True
-    for metric, ok, result in evaluate(json.loads(args.quality.read_text()),
+    for metric, ok, result in evaluate(quality,
                                        json.loads(args.scores.read_text()), require_events=args.events):
         print("PASS" if ok else "FAIL", metric, result)
         passed &= ok

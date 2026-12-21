@@ -1,14 +1,23 @@
 import Foundation
+import SkeletonMotionTracker
 
 let usage = """
 tracker-eval — desktop evaluation for the skeleton motion tracker
 
+  tracker-eval quality-reviewed <fixture> --labels <json> --exercise <exercise> [--luma <gray8>] [--manual-tap true --preview-tap true]
+  tracker-eval quality-exercise <folder> --exercise <squat|pushUp|bicepCurl>
+  tracker-eval quality-tcn <folder>       score with on-device Core ML TCN
+  tracker-eval quality-temporal <folder>  score with experimental wrist inference
   tracker-eval quality <folder>           score seeded *.labeled.txt PoseTrack clips
-  tracker-eval detect <video> [options]   write a replay fixture from Vision detections
+  tracker-eval detect <video> ... [options]   write one replay fixture per video
   tracker-eval measure <fixture> [options] score a fixture with the tracker core
   tracker-eval run <video> [options]      detect, then measure the result
 
 detect options
+  --consensus true     refine matched YOLOX poses with Vision crops
+  --people <path>      optional compiled YOLOX People.mlmodelc with --rtmpose
+  --rtmpose <path>     compiled RTMPoseX.mlmodelc on upright video
+  --push-up-views true   include two quarter-turn Vision passes on upright video
   --out <dir>          output directory (default: ./tracker-eval-out)
   --viewport <WxH>     preview viewport the crop is derived from (default: the video size)
   --stride <n>         use every nth decoded frame (default: 1)
@@ -61,6 +70,24 @@ func parseArguments(_ raw: [String]) throws -> Arguments {
 
 func detectionOptions(_ arguments: Arguments) throws -> DetectionOptions {
     var options = DetectionOptions()
+    if let value = arguments.value("push-up-views") {
+        guard ["true", "false"].contains(value) else { throw DetectorError("--push-up-views expects true or false") }
+        options.pushUpViews = value == "true"
+    }
+    if let path = arguments.value("rtmpose") {
+        guard !options.pushUpViews else { throw DetectorError("choose one detector") }
+        options.rtmpose = URL(fileURLWithPath: path)
+    }
+    if let path = arguments.value("people") {
+        guard options.rtmpose != nil else { throw DetectorError("--people requires --rtmpose") }
+        options.people = URL(fileURLWithPath: path)
+    }
+    if let value = arguments.value("consensus") {
+        guard ["true", "false"].contains(value), value == "false" || options.people != nil else {
+            throw DetectorError("--consensus true requires --people")
+        }
+        options.consensus = value == "true"
+    }
     if let viewport = arguments.value("viewport") {
         let parts = viewport.lowercased().split(separator: "x")
         guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]),
@@ -188,8 +215,8 @@ func runMeasure(fixture: URL, sidecar: URL?, arguments: Arguments) throws {
     }
 }
 
-func runDetect(video: URL, arguments: Arguments) async throws -> (fixture: URL, sidecar: URL) {
-    let result = try await Detector.detect(video: video, options: try detectionOptions(arguments))
+func runDetect(video: URL, arguments: Arguments, shared: RTMPoseDetector? = nil) async throws -> (fixture: URL, sidecar: URL) {
+    let result = try await Detector.detect(video: video, options: try detectionOptions(arguments), shared: shared)
     let directory = URL(fileURLWithPath: arguments.value("out") ?? "tracker-eval-out")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let base = video.deletingPathExtension().lastPathComponent
@@ -209,10 +236,17 @@ func runDetect(video: URL, arguments: Arguments) async throws -> (fixture: URL, 
 func main() async throws {
     let arguments = try parseArguments(Array(CommandLine.arguments.dropFirst()))
     switch arguments.command {
-    case "quality":
+    case "quality", "quality-temporal", "quality-tcn", "quality-exercise":
         guard let path = arguments.positional.first else { throw DetectorError("quality needs a folder") }
         let files = try FileManager.default.contentsOfDirectory(atPath: path).sorted()
-        var bench = QualityBench()
+        let exercise = arguments.value("exercise").flatMap(PoseQualityAnalyzer.Exercise.init(rawValue:))
+        if arguments.command == "quality-exercise", exercise == nil {
+            throw DetectorError("quality-exercise requires --exercise squat, pushUp or bicepCurl")
+        }
+        let profile = arguments.command == "quality-exercise" ? exercise : nil
+        let usesTCN = arguments.command == "quality-tcn" || (profile != nil && profile != .squat)
+        var bench = QualityBench(temporalWrist: arguments.command == "quality-temporal",
+                                 tcn: usesTCN ? try WristTCN(exercise: profile) : nil, exercise: profile)
         for name in files where name.hasSuffix(".labeled.txt") {
             let directory = URL(fileURLWithPath: path)
             let sidecar = String(name.dropLast(".labeled.txt".count)) + ".crossings.json"
@@ -224,11 +258,50 @@ func main() async throws {
         let data = try encode(bench.summary(), pretty: true)
         if let output = arguments.value("json") { try data.write(to: URL(fileURLWithPath: output)) }
         print(String(decoding: data, as: UTF8.self))
-    case "detect":
-        guard let path = arguments.positional.first else {
-            throw DetectorError("detect needs a video path")
+    case "quality-reviewed":
+        guard let path = arguments.positional.first, let labelsPath = arguments.value("labels"),
+              let exercise = arguments.value("exercise").flatMap(PoseQualityAnalyzer.Exercise.init(rawValue:)) else {
+            throw DetectorError("quality-reviewed requires a fixture, manual labels and an exercise")
         }
-        _ = try await runDetect(video: URL(fileURLWithPath: path), arguments: arguments)
+        let labels = try JSONDecoder().decode(ReviewedBench.Labels.self,
+                                              from: Data(contentsOf: URL(fileURLWithPath: labelsPath)))
+        let model = exercise == .squat ? nil : try WristTCN(exercise: exercise)
+        let alignment = arguments.value("align-torso-sides")
+        if let alignment, !["true", "false"].contains(alignment) {
+            throw DetectorError("--align-torso-sides expects true or false")
+        }
+        let acquisition = arguments.value("motion-acquisition")
+        if let acquisition, !["true", "false"].contains(acquisition) {
+            throw DetectorError("--motion-acquisition expects true or false")
+        }
+        let manualTap = arguments.value("manual-tap")
+        let preview = arguments.value("preview-tap") ?? "false"
+        guard ["true", "false"].contains(preview), preview == "false" || manualTap == "true" else {
+            throw DetectorError("--preview-tap true requires --manual-tap true")
+        }
+        if let manualTap, !["true", "false"].contains(manualTap) {
+            throw DetectorError("--manual-tap expects true or false")
+        }
+        let luminance = try arguments.value("luma").map {
+            try Data(contentsOf: URL(fileURLWithPath: $0), options: .mappedIfSafe)
+        }
+        let report = try ReviewedBench.run(Fixture.read(contentsOf: URL(fileURLWithPath: path)),
+                                           labels: labels, exercise: exercise, model: model,
+                                           alignSides: alignment == "true", motionAcquisition: acquisition == "true",
+                                           manual: manualTap == "true", previewTap: preview == "true", luminance: luminance)
+        let data = try encode(report, pretty: true)
+        if let output = arguments.value("json") { try data.write(to: URL(fileURLWithPath: output)) }
+        print(String(decoding: data, as: UTF8.self))
+    case "detect":
+        let videos = arguments.positional.map { URL(fileURLWithPath: $0) }
+        guard !videos.isEmpty, Set(videos.map { $0.deletingPathExtension().lastPathComponent }).count == videos.count else {
+            throw DetectorError("detect needs video paths with distinct names")
+        }
+        let options = try detectionOptions(arguments)
+        let shared = try options.rtmpose.map { try RTMPoseDetector(compiledModel: $0, personModelURL: options.people, consensus: options.consensus) }
+        for video in videos {
+            _ = try await runDetect(video: video, arguments: arguments, shared: shared)
+        }
     case "measure":
         guard let path = arguments.positional.first else {
             throw DetectorError("measure needs a fixture path")

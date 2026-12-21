@@ -2,9 +2,14 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Vision
+import SkeletonMotionTracker
 import ImageIO
 
 struct DetectionOptions {
+    var consensus = false
+    var people: URL?
+    var rtmpose: URL?
+    var pushUpViews = false
     var viewport: (width: Double, height: Double)?
     var stride = 1
     var maxFrames: Int?
@@ -13,6 +18,10 @@ struct DetectionOptions {
 }
 
 struct DetectionResult {
+    var consensus = false
+    var usedYOLOX = false
+    var usedRTMPose = false
+    var pushUpViews = false
     var ticks: [FixtureTick]
     var videoWidth: Double
     var videoHeight: Double
@@ -74,7 +83,14 @@ enum Detector {
         VNHumanBodyPoseObservation.JointName.rightEar: 18
     ]
 
-    static func detect(video url: URL, options: DetectionOptions) async throws -> DetectionResult {
+    private static func fixture(_ pose: Frame) -> FixtureFrame {
+        FixtureFrame(width: pose.width, height: pose.height, timestamp: pose.timestamp,
+                     joints: Joint.allCases.compactMap { j in
+            pose[j].map { FixtureJoint(id: Int(j.rawValue), x: $0.x, y: $0.y, confidence: $0.confidence) }
+        })
+    }
+
+    static func detect(video url: URL, options: DetectionOptions, shared: RTMPoseDetector? = nil) async throws -> DetectionResult {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw DetectorError("no video track in \(url.path)")
@@ -101,6 +117,11 @@ enum Detector {
         }
         let quarterTurn = orientation == .right || orientation == .left
 
+        guard (!options.pushUpViews && options.rtmpose == nil) || orientation == .up else {
+            throw DetectorError("normalize the video orientation before using additional detectors")
+        }
+        let rtm = try shared ?? options.rtmpose.map { try RTMPoseDetector(compiledModel: $0, personModelURL: options.people, consensus: options.consensus) }
+        rtm?.reset()
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
@@ -138,13 +159,14 @@ enum Detector {
             let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
             let started = DispatchTime.now()
             var observations: [VNHumanBodyPoseObservation] = []
-            do {
-                try handler.perform([request])
-                observations = request.results ?? []
-            } catch {
-                warnings.append("detection failed at \(seconds)s: \(error.localizedDescription)")
+            if rtm == nil {
+                do {
+                    try handler.perform([request])
+                    observations = request.results ?? []
+                } catch {
+                    warnings.append("detection failed at \(seconds)s: \(error.localizedDescription)")
+                }
             }
-            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
 
             var frames: [FixtureFrame] = []
             for observation in observations {
@@ -164,6 +186,19 @@ enum Detector {
                                            timestamp: seconds, joints: joints))
             }
 
+            if let rtm {
+                frames = try rtm.detect(pixelBuffer, timestamp: seconds).map(Self.fixture)
+            } else if options.pushUpViews {
+                let primary = frames.map { f in
+                    Frame(width: width, height: height, timestamp: seconds,
+                          samples: Dictionary(uniqueKeysWithValues: f.joints.map {
+                              (Joint(rawValue: UInt32($0.id))!, Sample(x: $0.x, y: $0.y, confidence: $0.confidence))
+                          }))
+                }
+                let detections = try PushUpDetection.redetect(primary, buffer: pixelBuffer, timestamp: seconds)
+                frames = detections.map(Self.fixture)
+            }
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
             // No ground truth exists for a detected clip, so the expectation slot stays -1.
             ticks.append(FixtureTick(now: seconds, viewportWidth: viewport.width,
                                      viewportHeight: viewport.height, mirror: 0,
@@ -181,7 +216,9 @@ enum Detector {
             throw DetectorError("no video frames decoded from \(url.path)")
         }
 
-        return DetectionResult(ticks: ticks, videoWidth: size.width, videoHeight: size.height,
+        return DetectionResult(consensus: options.consensus, usedYOLOX: options.people != nil,
+                               usedRTMPose: rtm != nil, pushUpViews: options.pushUpViews,
+                               ticks: ticks, videoWidth: size.width, videoHeight: size.height,
                                nominalFrameRate: nominalFrameRate,
                                framesRead: decoded, detectionMs: detectionMs,
                                detectionCounts: detectionCounts,
@@ -190,6 +227,12 @@ enum Detector {
 
     static func sidecar(for result: DetectionResult, video: URL) -> DetectSidecar {
         let viewport = result.ticks[0]
+        let name: String
+        if result.consensus { name = "Vision + YOLOX + RTMPose-X Core ML" }
+        else if result.usedYOLOX { name = "YOLOX + RTMPose-X Core ML" }
+        else if result.usedRTMPose { name = "Vision human rectangles + RTMPose-X Core ML" }
+        else if result.pushUpViews { name = detectorName + " + push-up quarter turns" }
+        else { name = detectorName }
         return DetectSidecar(
             tool: "tracker-eval detect",
             video: video.path,
@@ -198,7 +241,7 @@ enum Detector {
             nominalFrameRate: result.nominalFrameRate,
             framesRead: result.framesRead,
             processedFrames: result.ticks.count,
-            detector: detectorName,
+            detector: name,
             groundTruth: "none",
             viewportWidth: viewport.viewportWidth,
             viewportHeight: viewport.viewportHeight,

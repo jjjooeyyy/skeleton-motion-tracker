@@ -9,7 +9,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "TrackerCore"),
-        .target(name: "SkeletonMotionTracker", dependencies: ["TrackerCore"]),
+        .target(name: "SkeletonMotionTracker", dependencies: ["TrackerCore"],
+                resources: [.copy("Models")]),
         .testTarget(name: "TrackerTests", dependencies: ["SkeletonMotionTracker"],
                     resources: [.copy("replay.txt")])
     ],

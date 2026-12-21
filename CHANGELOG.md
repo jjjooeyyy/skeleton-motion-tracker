@@ -2,6 +2,18 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- Added optional RTMPose-X and YOLOX Core ML inference, preview tap continuity and multi-video replay.
+
+- Added optional exercise-aware subject acquisition and bilateral side continuity.
+- Added workout routing, a push-up Core ML model and an iPhone replay benchmark.
+- Added optional Core ML wrist TCN, workout training and masked replay.
+- Added opt-in on-device temporal wrist inference, a NumPy trainer and
+  a separate quality-temporal replay mode.
+- Updated live wrist prediction and added timestamped display corrections
+  on return. The benchmark reports delayed recovery separately.
+- Added a bilateral limb motion check for partially hidden torsos in crowds.
+- Added short-term skeleton matching for crowd crossings and sudden zoom-out,
+  plus wrong-person run metrics. Rebuild C clients because STLock grew.
 - Added neighbor checks at crossings, recovery using recently observed
   joints and evaluation of unmasked joint gaps and crossing windows.
 - Added crowd matching with torso velocity and shared limb geometry, a
