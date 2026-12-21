@@ -1,0 +1,103 @@
+# Phase 2.19 P1 真人掌上壓自然遮擋
+
+**初步驗收，未達正式樣本要求。** 四條新片，按畫面辨認共 11 人，32 次不同事件。清楚重現 8 人 25 次，距 10 人 30 次差 2 人 5 次。另 3 人 7 次只屬部分或模糊重現。另剔除 Q1 兩段，手錶仍可見，未確認完全遮擋。無模擬、無改程式或調參。只測 Mac 離線重播，無 iPhone 或即時效能結論。
+
+## 結果
+
+每格按事件計。錯選指有唯一匹配目標但選了其他偵測，可能包括重複框。失鎖指曾鎖定後在計分窗內失去或轉換鎖 ID。未鎖指至首次重現仍未取得鎖。難辨指至少一幀未能唯一匹配軀幹。各項可重疊，計至首次成功或觀察窗完結。誤差為首次重現時，已鎖且選對、原始腕點置信度足夠嘅樣本中位數，以軀幹長度為單位。括號內為有效數，缺測仍保留在恢復分母。
+
+組別 | 模式 | 恢復 | 未恢復 | 錯選 | 失鎖 | 未鎖 | 難辨 | 腕誤差 | 成功耗時
+---|---|---|---|---|---|---|---|---|---
+清楚 | 自動 | 2/25（8%） | 23 | 10 | 0 | 0 | 18 | 0.144（5） | 兩次均 0 ms
+清楚 | 直接點選 | 3/25（12%） | 22 | 0 | 0 | 13 | 17 | 0.116（8） | 三次均 0 ms
+清楚 | 預覽後點選 | 3/25（12%） | 22 | 0 | 0 | 13 | 17 | 0.116（8） | 三次均 0 ms
+部分或模糊 | 自動 | 0/7 | 7 | 2 | 0 | 0 | 5 | 無（0） | 無
+部分或模糊 | 直接點選 | 1/7（14.29%） | 6 | 0 | 0 | 0 | 5 | 0.334（2） | 0 ms
+部分或模糊 | 預覽後點選 | 1/7（14.29%） | 6 | 0 | 0 | 0 | 5 | 0.334（2） | 0 ms
+
+0 ms 代表首次可見幀即合格。其後 33、67、100 ms 均無新增成功。超窗未觀察，不能推斷永不恢復。耗時按畫面時間計，不代表模型推理時間。自動無指定目標，同一鏡頭多個候選共用相同自動選人行為。錯選包含起初已選其他人，不能解讀成中途轉人次數。重複參加者、同步動作及同場事件有關連。難辨率高，無法單憑結果歸因於追蹤器。無遮擋期間腕點真值，不推論隱藏位置精度，亦不可同舊片模擬比率合併。
+
+### 個案
+
+下表列出所有獲評事件嘅首次可見幀。每列餘下事件均未恢復。兩種點選結果逐項一致。
+
+目標 | 組別 | 所有重現幀 | 自動成功 | 兩種點選各自成功
+---|---|---|---|---
+A | 清楚 | 49、79、133、165 | — | —
+R | 清楚 | 89 | 89 | 89
+N1 | 清楚 | 87、134 | — | —
+N2 | 清楚 | 76、135 | — | —
+Q2 | 清楚 | 87、120、147、173 | — | —
+XB1 | 清楚 | 84 | 84 | —
+B1 | 清楚 | 17、41、67、92 | — | —
+B2 | 清楚 | 68、94、119 | — | 119
+I | 清楚 | 36、60、83、107 | — | 60
+N3 | 部分或模糊 | 73、138 | — | —
+B3 | 部分或模糊 | 121 | — | 121
+XB5 | 部分或模糊 | 58 | — | —
+B5 | 部分或模糊 | 17、42、67 | — | —
+
+## 凍結及判準
+
+使用 `48280c56ad88278df4a7b6031716433140c0cba6`、原 People 及 RTMPose-X。推理前核對執行檔與權重，凍結本機 labels、protocol 及七段影片。以原片起點加零起算幀號除 30 得秒數。逐格檢視遮擋邊界，標記遮擋開始、首次重現、目標點選、近側肩髖及遠側手腕。XB1、XB5 分別與 B1、B5 同人，屬較早週期。I 位於黑衣參加者後方。N1 至 N3 按畫面左至右。人數按服飾、相對位置及連續畫面推定，無跨鏡身份證明。
+
+A、R、Q2 評右腕，其餘評左腕。按身體朝向、手臂連接、手錶、AFN 字樣及計時器判側。無程式翻轉或按輸出換側。尤其 A、I、X、B 缺乏獨立鏡像證明。正面以偏斜高角度為主，缺少水平正面。單人手標有邊界及像素誤差，P 組無法精確判斷腕心。短窗以固定肩髖作近似，重現至第 3 幀按兩端手標線性插值，快速移動及鏡頭平移可影響結果。
+
+沿用 [2.18](PHASE2_18.md) 自然片身份及量度門檻。今次固定最後兩個遮擋幀及重現起計四幀。每幀近側肩、髖置信度均 ≥0.30，距各自標記均 ≤0.50 軀幹長度，必須唯一匹配。由最後兩個遮擋幀至成功幀須一直選中目標並維持同一非空鎖。成功幀須無換側、顯示為 smoothed、原腕置信度 ≥0.30、原腕誤差 ≤0.10。自動從片頭追蹤，R 避開切鏡。直接點選由點選幀開始，預覽先追蹤再點選。每次只發一次手勢，無命中不退回自動。
+
+## 來源及篩選
+
+DVIDS 搜尋 hand release push ups、push-up challenge、memorial pushups。逐頁查 PUBLIC DOMAIN 標記，遵守 [DVIDS 使用限制](https://www.dvidshub.net/about/copyright)。只作本機分析，無發佈畫面。27 個來源中 24 條完整下載，以下連結指向來源頁，雜湊為原檔 SHA-256。按來源編號、檔案雜湊、人物服飾、場景與鏡頭排重。排除既有開發集、Commons、Penn 及上輪 DVIDS 片。首輪以開頭最多 64 秒每秒一格篩查，再抽查候選區間。剔除理由只適用於已檢視片段。
+
+來源 | 署名（經 DVIDS） | 篩選 | SHA-256
+---|---|---|---
+[1031653](https://www.dvidshub.net/video/1031653/get-fit-hand-release-push-ups-no-graphics) | Video by Airman 1st Class Ryan Bratton, AFN Spangdahlem | a 32–38 秒，斜側，放手再撐地 | `02fef6c1e23b84195ca85a0c112929d7d545ba5fc113babb879381536642afbe`
+[692522](https://www.dvidshub.net/video/692522/plyo-push-ups-hands-out) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 遠景或腕部太細，無明確完整週期 | `f27e0b555b4f77f89d317f66b23912f2b7070c07745dfe5551ded5607a9a9c9b`
+[964035](https://www.dvidshub.net/video/964035/oregon-national-guard-physician-assistant-sets-new-world-record-hand-release-push-ups) | Video by Maj. Wayne Clyne, Oregon National Guard Public Affairs Office | r 32–36 秒，側面，避開開頭切鏡，從幀 18 開始追蹤 | `467b80ac468b2aca69d66858fb243cb3356df1677fc93d86db7dec463f40498f`
+[753715](https://www.dvidshub.net/video/753715/buddy-side-mount-push-up) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 雙人交疊，難以核對手腕或軀幹 | `59e0e1a9f8e59ce87d43d04d235084b75c099e0961596ee4744aec4251af0769`
+[771265](https://www.dvidshub.net/video/771265/physical-therapy-conquer-your-push-ups) | Video by Airman 1st Class Melody Bordeaux, 59th Medical Wing | 38–42 秒遠腕持續可見 | `e73f390ceee3a4ee7718a0a5b3fc00564247b78a4529facffa5796674b14b245`
+[703028](https://www.dvidshub.net/video/703028/pushups) | Video by Pierre Nelson, Pentagon Force Protection Agency | 121–126 秒切鏡，手腕不清 | `227a0d15469c62ea242331e48607788c31d091eabd091a16c62b3b06ccd6bddd`
+[725446](https://www.dvidshub.net/video/725446/acft-series-3-hand-release-push-up) | Video by Sgt. Jeremiah Meaney, 525th Expeditionary Military Intelligence Brigade | 73–79 秒淡出，無完整重現 | `cab05fc78200aa6bd4f71e1f80defcae2230605283666b203f2a4ada4a77e7a7`
+[679633](https://www.dvidshub.net/video/679633/clap-pushups) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 分屏、重複動作或畫面太細 | `5fe65a0b870a6ddf50d5da66764dd31543ddb91a97eb025f56f99c739171c322`
+[807856](https://www.dvidshub.net/video/807856/air-force-mountaineers-do-20-pushups-20310-feet) | Video by Matthew Hilborn, War.gov | 3–5 秒手髖出框 | `a0963601e0164842c332198e4c4572ac5d8c12f320d2c0875c679c0a2f6d5a30`
+[921177](https://www.dvidshub.net/video/921177/b-roll-tacp-24-hour-run-challenge-memorial-pushups) | Video by Pfc. Alexcia Rupert and Spc. Ashley Xie, 22nd Mobile Public Affairs Detachment | i 0–5、x 4–7、b 7–12 秒，側面多人平移。i 只取 4 秒前事件 | `5304e1654aab7070489ee6ad3fa1b93917fec644d4de8ad66695a93310e269d6`
+[638236](https://www.dvidshub.net/video/638236/pushups) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 分屏、重複動作或畫面太細 | `a7ea67710ffc300115c22f2c9443c35c317738bb31aa1420ed78c89061e58509`
+[636850](https://www.dvidshub.net/video/636850/clap-chest-pushups) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 分屏、重複動作或畫面太細 | `19fabd719505e6a7eb6663aa4f39365d5fbcab2c7c4df331751363bb04e854c7`
+[636810](https://www.dvidshub.net/video/636810/alternating-plyo-pushups) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 分屏、重複動作或畫面太細 | `cfe80643a254cfdb4a7ca29515ada2c9ae1ec1c4ec41f683ef835f72d34241fc`
+[706597](https://www.dvidshub.net/video/706597/team-kodiak-save-22-push-up-challenge) | Video by Petty Officer 1st Class Ali Blackburn, U.S. Coast Guard Arctic | 12–22 秒遠景人群或切鏡 | `cb576ec0489e1458146ea063d8032e8f936d939c906a065af712e5309e2d7cb2`
+[630440](https://www.dvidshub.net/video/630440/coast-guard-base-kodiak-and-tenant-commands-participate-save-22-push-up-challenge) | Video by Petty Officer 1st Class Charly Tautfest, U.S. Coast Guard Arctic | 77–82 秒上撐仍遮擋 | `9c71f703cbf0201556cb9765924e7575bd27ad6a5049b71e99b58b659bcbf313`
+[857919](https://www.dvidshub.net/video/857919/camp-humphreys-participates-suicide-prevention-awareness-push-up-challenge-b-roll) | Video by Senior Airman Ireland Summers, AFN Humphreys | n 2–7、q 42–48 秒，正面偏斜高角度、多人 | `7ac351fb3249e1584907937cfb474eb5c8331b0966a4c8646104dc7402ad2d02`
+[747920](https://www.dvidshub.net/video/747920/see-10-do-10-push-up-challenge) | Video by Julie Frederick and Jonathan Stinson, U.S. Army Garrison - Redstone Arsenal | 遠景或腕部太細，無明確完整週期 | `4b0a8971d1c584518abd4ad77f5b54060fb5bd2edab880c36c0544d1fb73c31b`
+[1002760](https://www.dvidshub.net/video/1002760/friendship-day-26-promo-video-push-up-challenge) | Video by Cpl. Colin Thibault, Marine Corps Air Station Iwakuni | 分屏、重複動作或畫面太細 | `45fb52d66c6c62e9f0566eb8635a5e3aa29d986865f0b04ff7170eec9bdfb3d9`
+[551405](https://www.dvidshub.net/video/551405/knee-elbow-push-up) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 5–7 秒保持姿勢 | `35092f5f0d2a4b72ecfbb8a34269e07f3ae77be8417f2102f63605a2641af55d`
+[283728](https://www.dvidshub.net/video/283728/push-up-demonstration) | Video by Petty Officer 2nd Class Andrea Perez, Navy Personnel Command | 54–68 秒只見手指 | `6b880af97842a8f29310784d64f0920fb8865a30e93ad7f1ccf0a29fa1bbe55e`
+[695717](https://www.dvidshub.net/video/695717/depth-push-up) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 遠景或腕部太細，無明確完整週期 | `8f19a275c810c982fcf9c41b72f0eb0689b2ac3caf1460645760483e7a4e8397`
+[590723](https://www.dvidshub.net/video/590723/follow-me-fitness-normal-base-push-up) | Video by Cpl. David Delgadillo, 2nd Marine Division | 20–34 秒正面腕部持續可見 | `9bef8ee2ad96ce1004a03057896978c7d6e332883f8fa6f5825926819983d74a`
+[692881](https://www.dvidshub.net/video/692881/traveling-push-up) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 遠景或腕部太細，無明確完整週期 | `856db229269409edad515dbca4b28951d98c9fe4d0356d85dd9cf777c4b32cc6`
+[753245](https://www.dvidshub.net/video/753245/buddy-stacked-push-up) | Video by Capt. Matthew Holfinger, U.S. Marine Corps Training and Education Command | 雙人交疊，難以核對手腕或軀幹 | `9ac7a8ffdea5ad6f73639841f9270a572f8b382e61bc95d359beddb2ef4f5005`
+[911088](https://www.dvidshub.net/video/911088/us-marines-participate-acft) | 見來源頁 | 下載未完成，未重試，排除 | —
+[792856](https://www.dvidshub.net/video/792856/army-combat-fitness-test-walter-reed-army-institute-research) | 見來源頁 | 下載未完成，未重試，排除 | —
+[893054](https://www.dvidshub.net/video/893054/future-soldier-preparatory-course-pt-hand-release-push-up-arm-extension-hrp) | 見來源頁 | 下載未完成，未重試，排除 | —
+
+## 本機重現
+
+影片、標註、SwiftPM 包裝、原始偵測及 CSV 只存於 `research/cache/219`。乾淨 checkout 缺少私人快取，不能獨立還原人工標註。labels 的六欄為目標、片段、近側、點選幀及 x/y。十一欄為遮擋首幀、首次可見幀、分類、肩髖及首末腕點各 x/y。原點左上。C 清楚，P 部分或模糊，U 剔除。labels SHA-256 為 `2347e85abe2b0fc31e94b08969a697c926d7e2cf308caae33731e233cbc4b67b`，protocol 為 `4acf38cac2a3f492f495372301dead694365bd21db06012724c56433f8c43ae3`。
+
+從 repo 根目錄執行。freeze 記錄原模型路徑及權重、model.mil、CLI 雜湊。正常使用現有 poses。只在缺失時按來源表用 cut.sh 擷取相同區間並重建偵測。SwiftPM 包裝依賴根目錄 SkeletonMotionTracker 及 TrackerEval 的 Fixture.swift。
+
+```sh
+w="$PWD/research/cache/219"
+tail -n +2 "$w/freeze" | shasum -a 256 -c -
+cd "$w"
+shasum -a 256 -c labels.sha256
+# 缺失時才執行，d 指向 freeze 中模型共同目錄
+# ../218/fix1 detect a.mp4 b.mp4 i.mp4 n.mp4 q.mp4 r.mp4 x.mp4 --rtmpose "$d/RTMPoseX.mlmodelc" --people "$d/People.mlmodelc" --consensus true --out poses
+cp ../../../Tools/Bench/natural219.swift natural/Sources/Natural/main.swift
+cp ../../../Tools/TrackerEval/Sources/TrackerEval/Fixture.swift natural/Sources/Natural/
+swift build --package-path natural --disable-sandbox -c release --scratch-path "$w/natbuild"
+natbuild/release/Natural > trace
+python3 ../../../Tools/Bench/natural219.py < trace > events.csv
+python3 verify.py
+```
+
+驗算 1,020 幀共用偵測，32 事件 × 3 模式 × 6 幀共 576 筆。另以本機 verify.py 從逐幀紀錄重算連續鎖、首次成功、錯選、未鎖、失鎖及難辨，核對 96 個事件模式組合及誤差中位數。

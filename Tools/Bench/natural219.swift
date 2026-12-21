@@ -1,0 +1,73 @@
+import Foundation
+import SkeletonMotionTracker
+
+// Run from the frozen cache directory. Each subject gets an independent tracker.
+let region = Region(x: 0, y: 0, width: 1, height: 1)
+let required: [Landmark] = [.shoulder, .hip, .knee]
+var subject = [String]()
+for line in try String(contentsOfFile: "labels", encoding: .utf8).split(separator: "\n") {
+    if line.first == "#" { continue }
+    let fields = line.split(separator: " ").map(String.init)
+    if fields.count == 6 { subject = fields; continue }
+    precondition(fields.count == 11)
+    if fields[2] == "U" { continue }
+    let clip = subject[1], nearLeft = subject[2] == "L"
+    let tap = Int(subject[3])!, visible = Int(fields[1])!
+    let reference = fields.dropFirst(3).map { Double($0)! }
+    let length = hypot(reference[0]-reference[2], reference[1]-reference[3])
+    let wrist: Joint = nearLeft ? .rightWrist : .leftWrist
+    let ticks = try Fixture.read(contentsOf: URL(fileURLWithPath: "poses/\(clip).detected.txt"))
+    precondition(ticks.count > visible+3 && tap < Int(fields[0])! && Int(fields[0])! <= visible-2)
+    for mode in ["auto", "tap", "preview"] {
+        var tracker = SubjectTracker(acquisitionExercise: .pushUp)
+        var analyzer = PoseQualityAnalyzer(exercise: .pushUp)
+        var gesture = SubjectTap(x: Double(subject[4])!/640, y: Double(subject[5])!/360)
+        var active = mode == "auto", acquired = false
+        var lastLock: UInt64?
+        for i in (clip == "r" ? 18 : 0)...(visible+3) {
+            if mode == "tap" && i < tap { continue }
+            let tick = ticks[i]
+            let frames = tick.frames.map { f -> Frame in
+                precondition(f.width == 640 && f.height == 360)
+                var points = [Joint: Sample]()
+                for p in f.joints {
+                    points[Joint(rawValue: UInt32(p.id))!] = Sample(x: p.x, y: p.y, confidence: p.confidence)
+                }
+                return Frame(width: f.width, height: f.height, timestamp: f.timestamp, samples: points)
+            }
+            let result: TrackingResult?
+            if !active && i >= tap {
+                result = gesture.update(&tracker, in: frames, requiring: required,
+                                        crop: region, interior: region, at: tick.now)
+                active = result != nil
+            } else {
+                result = tracker.track(frames, requiring: required, crop: region, interior: region, at: tick.now)
+            }
+            var measured = false
+            if let result {
+                if case .smoothed = analyzer.update(result, interior: region).display[wrist] { measured = true }
+            }
+            let lock = result?.lockID
+            let lost = acquired && (lock == nil || lock != lastLock)
+            if active, let lock { acquired = true; lastLock = lock }
+            guard i >= visible-2 else { continue }
+            func error(_ p: Sample?, _ x: Double, _ y: Double) -> Double {
+                guard let p, p.confidence >= 0.3 else { return .infinity }
+                return hypot(p.x*640-x, p.y*360-y)/length
+            }
+            let matches = frames.indices.filter { k in
+                let s = frames[k][nearLeft ? .leftShoulder : .rightShoulder]
+                let h = frames[k][nearLeft ? .leftHip : .rightHip]
+                return max(error(s, reference[0], reference[1]), error(h, reference[2], reference[3])) <= 0.5
+            }
+            let dt = i-visible
+            func coordinate(_ j: Int) -> Double {
+                reference[j] + (reference[j+2]-reference[j])*Double(dt)/3
+            }
+            let e = dt < 0 ? Double.infinity : error(result?.pose?[wrist], coordinate(4), coordinate(5))
+            print(subject[0], visible, fields[2], mode, dt, lock.map(String.init) ?? "-", acquired, lost,
+                  matches.count == 1 ? matches[0] : -1, result?.detectionIndex ?? -1,
+                  e, measured && result?.swapped == false)
+        }
+    }
+}
