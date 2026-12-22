@@ -345,3 +345,129 @@ done
 ~~~
 
 本機另算 162 個參照幀 × 3 模式共 486 筆，核對 30 個事件模式組合、缺值、身份、誤差及恢復時間。P5 邊界測試 5/5、舊評測快取測試 5/5。只改評測及報告，無重跑 SDK、CLI 或 iOS 編譯。
+
+## P5 補樣本（保留上面原驗收）
+
+**樣本及恢復率均未達標。** 新增 4 人、11 次，全部具完整參照。連同原 5 人、10 次共 9 人、21 次。原 A1、B1 缺髖，保留在總數。完整可評由 4 人、8 次增至 **8 人、19 次**，距目標差 **2 人、11 次**。原三模式各 7/8。現有完整分母要至少 18/19 先達 90%，自動差 4 次，兩種點選各差 7 次。
+
+批次 | 模式 | 全部確認成功 | 完整參照成功 | 完整失敗 | 缺標 | 錯選 | 未鎖 | 失鎖 | 難辨 | 成功延遲分布（幀 0/1/2/3） | 首清楚腕誤差中位數（有效數）
+---|---|---|---|---|---|---|---|---|---|---|---
+新增 | 自動 | 7/11 | 7/11（63.64%） | 4 | 0 | 0 | 0 | 0 | 4 | 6/1/0/0 | 0.0606（10）
+新增 | 直接點選 | 4/11 | 4/11（36.36%） | 7 | 0 | 0 | 4 | 0 | 4 | 3/1/0/0 | 0.0669（6）
+新增 | 預覽後點選 | 4/11 | 4/11（36.36%） | 7 | 0 | 0 | 4 | 0 | 4 | 3/1/0/0 | 0.0669（6）
+合計 | 自動 | 14/21 | 14/19（73.68%） | 5 | 2 | 1 | 0 | 0 | 7 | 12/2/0/0 | 0.0709（17）
+合計 | 直接點選 | 11/21 | 11/19（57.89%） | 8 | 2 | 0 | 4 | 0 | 7 | 9/2/0/0 | 0.0704（14）
+合計 | 預覽後點選 | 11/21 | 11/19（57.89%） | 8 | 2 | 0 | 4 | 0 | 7 | 9/2/0/0 | 0.0704（14）
+
+成功延遲中位數全部 0 ms，最長 33.3 ms。失敗不填延遲。腕誤差以當幀近側軀幹長為單位。難辨含缺標，可與錯選或未鎖重疊。
+
+- S1、N1、N4 三模式首清楚即成功。N2 三模式由 0.1164 降至 0.0942，下一幀成功。
+- 自動另有 T1、T2、T4 首清楚成功。兩種點選 T1–4 共用 f78 同一點，當幀有一個候選但點選被拒。各模式 4 次未鎖源於同一次點選，無重點或改標。
+- S2、T3、Z1、N3 三模式分別於 f102、207、70、644 首次無法唯一配對。S2 首清楚誤差僅 0.0879，仍因身份連續性失敗。T3 同時涉及點選未鎖。難辨不等於已證實追錯人。
+
+### 補樣本方法及逐事件時間
+
+基線 `6a76675`。沿用 P5 模型、追蹤器、點選流程、身份連續性與首清楚起 100 ms 門檻。目標先定新增至少 6 人、22 次完整參照。三批 DVIDS 及其他候選篩完才凍結，一次過推理。未按成績增刪。舊 10 次沿用兩批已驗快取。新片 640×360、30 Hz、無另行鏡像。N 原片先裁走上下黑邊（720×404，原點 0,38）。原片鏡像史無法獨立確認。
+
+按原畫面逐幀標近肩髖。腕關節全遮至少兩幀，手指可露出。只見腕邊緣記 P，掌與前臂交界及腕心可辨才記 C。非 C 腕心留空。新 11 次均先 P 後 C，直接清楚、僅部分、未清楚或不確定各 0。以下列近側及待測遠腕，點選用片段零起幀及像素。
+
+- S 棕衫向右，近右測左，f1 (132,210)。
+- T 黑色 ARMY 衫向左，近左測右，f78 (381,162)。伸手及回掌分別經過頭部後方，每次須重新可見再遮擋。
+- Z 黑衫向右，紅衫監考員旁，近右測左，f40 (290,140)。
+- N 戴眼鏡向右，近右測左。N1–4 分別 f426 (240,45)、f519 (329,105)、f615 (350,113)、f915 (423,125)。按連續動作區間分開點選。切鏡中途才見手腕而無遮擋前參照嘅片段不入組。
+
+幀號相對片段，秒數按原片起點加幀號除以 30。T 由 92、100 秒兩段合併，239 + 29 幀，首幀各偏約 33 ms。表列名義時間，T4 遮擋中跨接點，原片時間可偏約 67 ms。評分用合併後連續 30 Hz 幀，T4 首清楚及整個恢復窗均在接點後。末欄為等待腕心清楚嘅時間，與恢復延遲分開。
+
+事件 | 全遮幀 | 首 P 幀 / 秒 | 首 C 幀 / 秒 | 間隔幀 / ms
+---|---|---|---|---
+S1 | 29–38 | 39 / 8.300 | 42 / 8.400 | 3 / 100.0
+S2 | 103–108 | 109 / 10.633 | 112 / 10.733 | 3 / 100.0
+T1 | 99–115 | 116 / 95.867 | 119 / 95.967 | 3 / 100.0
+T2 | 140–156 | 157 / 97.233 | 160 / 97.333 | 3 / 100.0
+T3 | 194–211 | 212 / 99.067 | 214 / 99.133 | 2 / 66.7
+T4 | 231–242 | 243 / 100.100 | 246 / 100.200 | 3 / 100.0
+Z1 | 71–135 | 136 / 4.533 | 138 / 4.600 | 2 / 66.7
+N1 | 448–475 | 476 / 71.867 | 482 / 72.067 | 6 / 200.0
+N2 | 554–576 | 577 / 75.233 | 582 / 75.400 | 5 / 166.7
+N3 | 635–644 | 645 / 77.500 | 649 / 77.633 | 4 / 133.3
+N4 | 965–1000 | 1001 / 89.367 | 1007 / 89.567 | 6 / 200.0
+
+### 補樣本來源及篩選
+
+搜尋 hand release、Army Fitness Test、Murph、BUD/S、push-ups 等。先排除舊清單、開發片、同場重剪及疑似同人。DVIDS 54 個新網址，35 個完整原檔。逐頁檢查 PUBLIC DOMAIN，沿用 [DVIDS 使用限制](https://www.dvidshub.net/about/copyright)。其餘無可用來源或未完成下載，包括超過單檔 190 MB 上限。未重試。每秒抽幀最多首 64 秒，再查部分長片後段及候選區間。篩選結論只限查看範圍。只作本機研究，未再發佈影片。
+
+來源 | 片段或篩選結果 | 原檔 SHA-256
+---|---|---
+[美國海軍 BUD/S，Commons](https://commons.wikimedia.org/wiki/File:Navy-seal-buds-training-push-ups.ogv) | 美國聯邦政府公有領域，N，56–92 秒 | `1dfb314d9c266893ddd59be4f48982066605b673a4ccd1ebf54cc69266e2b666`
+[Mixkit 731](https://mixkit.co/free-stock-video/man-doing-push-ups-731/) | Free License，正面雙腕持續可見 | `1f7c6e7e2c7557a620daef1d1bba5cc19a5e10990cae37a3cbbaea4e3815306f`
+[49226](https://www.dvidshub.net/video/49226/1-3-charlie-company-olympics-high-crawl-and-push-ups) | 無合用 MP4 或未完整取得 | —
+[465475](https://www.dvidshub.net/video/465475/combat-fitness-test) | 其他動作 | `9f1bb4937da8824cf5ad9202d30c41f82a86e6689c45147125b4ead6dec0f9fe`
+[1000522](https://www.dvidshub.net/video/1000522/best-squad-day-5) | 無合用 MP4 或未完整取得 | —
+[74076](https://www.dvidshub.net/video/74076/physical-training) | 無合用 MP4 或未完整取得 | —
+[884308](https://www.dvidshub.net/video/884308/national-police-week-warrior-challenge-social-media-video) | 剪接 | `7bafcf2b860940d7e38b6a380c96e2a802d460d36b26fdeb8f0776b806913f4e`
+[1033174](https://www.dvidshub.net/video/1033174/593rd-csc-soldier-nco-quarter-competition-combat-fitness-test) | 夜景，手部不清 | `d33d24135055c8601234a513460d7d7b453b595a0ab9754345248e315161ddf5`
+[963275](https://www.dvidshub.net/video/963275/dragoon-week-2025-squad-physical-training-competition) | S，7–17 秒 | `c6197d0aea904082ac03fd0e566f3bf5b1223e786b868b03580ca634c03d5892`
+[918029](https://www.dvidshub.net/video/918029/b-roll-setaf-af-best-squad-competition-acft) | 無合用 MP4 或未完整取得 | —
+[1019056](https://www.dvidshub.net/video/1019056/air-university-takes-heritage-workout-1-birth-air-force-b-roll) | 無合用 MP4 或未完整取得 | —
+[961882](https://www.dvidshub.net/video/961882/v-corps-bsc-2025-acft) | 無合用 MP4 或未完整取得 | —
+[1005376](https://www.dvidshub.net/video/1005376/t2com-best-squad-competition-2026) | 特寫切鏡 | `818ceaa04d6bab8cfd7eed02560e5237e87ee3497fcf5bf87d1776aa6b9c5e90`
+[922120](https://www.dvidshub.net/video/922120/v-corps-best-squad-competition-2024-acft-b-roll) | 26–33 秒遠腕或髖不全 | `98b5187d4f3f1c01e23c89d78dc1f69d5b0c883f861e801a6bc15cb8e56c95ac`
+[844649](https://www.dvidshub.net/video/844649/ivy-week-best-acft) | 平板支撐 | `5859522c3d746cb54a8e6696b319ab97d1c75cafed4f191d5e647d35ad43a34b`
+[695515](https://www.dvidshub.net/video/695515/army-combat-fitness-test-hand-release-push-up) | T，92–101 秒 | `a649fbca13c7fc2bc3a1d227e417a2a340afb1904f682ad65c9631dd226a2c6a`
+[947417](https://www.dvidshub.net/video/947417/b-roll-us-army-foreign-area-officers-take-army-combat-fitness-test) | 無合用 MP4 或未完整取得 | —
+[840609](https://www.dvidshub.net/video/840609/iron-soldier-acft) | 夜景 | `9b2d8e27788b0b992e1475f640ccf2db7ee916843355322013009bb00896adf7`
+[338754](https://www.dvidshub.net/video/338754/murph) | 43–47、67–73 秒等，手腕持續可見、全遮不足兩幀或切鏡 | `406612f60d141498ae5d0c8e9d0e1493922b4540632f891773b3cce7101fc4f5`
+[799315](https://www.dvidshub.net/video/799315/camp-arifjan-hosts-memorial-day-murph-challenge) | 平板支撐 | `fbc9c3393dac105de36f338d4a9c9a1a12277fd9d43d1c2f0553463129beca5f`
+[799661](https://www.dvidshub.net/video/799661/murf-challenge-video) | 抽看片段未見完整可辨週期 | `2275243a6bf2de556292eee722e874472ba340266010f0d077b4869f6b5ccd96`
+[884919](https://www.dvidshub.net/video/884919/building-teams-4th-infantry-division-intelligence-staff-murph-challenge) | 抽看片段未見完整可辨週期 | `e650bef31e1fe5059ce45bf6eba45213adb3db93c8b0811977f5c771510bccc1`
+[947100](https://www.dvidshub.net/video/947100/hero-workout-day) | 抽看片段未見完整可辨週期 | `0376b482ee5b45ddf0e016d5ee0787b8a16d8dfe1520d3ec5993dfc56c3bf5a7`
+[937318](https://www.dvidshub.net/video/937318/sere-selection-murph-challenge-stringer) | 無合用 MP4 或未完整取得 | —
+[845973](https://www.dvidshub.net/video/845973/yokota-murph-challenge) | 抽看片段未見完整可辨週期 | `83529c445889c67369005ac49cf6e59cb7fdc22092b00fb6a4fb6746f36e9ffc`
+[757340](https://www.dvidshub.net/video/757340/mfr-murph-challenge) | 抽看片段未見完整可辨週期 | `2428cb24fcd6d10588ebf2431f0cb981b37c9155352ff9f9a99fe5f5523dce38`
+[796325](https://www.dvidshub.net/video/796325/armis-memorial-day-murph) | 抽看片段未見完整可辨週期 | `6afbf0501bb4275ca673bfea7a29163ce5bd0bdee585d0720422852e0476937d`
+[844527](https://www.dvidshub.net/video/844527/guardians-granite-state-fitness-competition-hosted-nh-army-national-guard) | 無合用 MP4 或未完整取得 | —
+[415755](https://www.dvidshub.net/video/415755/special-forces-physical-fitness-test) | 持續受旁人遮擋 | `a9138a4129202b640abcfb5c7694efb1547eb58eb2dbc3d699c5c7abd479347e`
+[154526](https://www.dvidshub.net/video/154526/fit-duty-boot-camp-workout-prt) | 長片另查 390–600、959–970 秒等，手一直可見、遠景或其他動作 | `ace123155ca64e6d032d30dd88c4bcafba16e8308de5f6977dcba09035cf66d8`
+[906517](https://www.dvidshub.net/video/906517/recruit-takeover-official-physical-fitness-assessment) | 人物細小 | `1f05573fe95584c52d232e07f65908cd240dcee1d23f916450a15756ac825861`
+[907770](https://www.dvidshub.net/video/907770/battle-axe-competition) | 遠景低光 | `cb465b7c0d188480fe181a4fd8111bbfd6be073822064f845587b3aaff929ddf`
+[789708](https://www.dvidshub.net/video/789708/pft-training) | 引體上升 | `f4c7fc790318dcf72387d1c7e5b80af2d1867b567b79b94aab7934f7634be99f`
+[940059](https://www.dvidshub.net/video/940059/fort-bliss-soldiers-put-test-during-e3b-event) | 抽看片段未見完整可辨週期 | `2379b7c245620228d3898056567cd9eefc674e48aaeae1023ab5652a17d54b91`
+[922772](https://www.dvidshub.net/video/922772/v-corps-best-squad-competition-epfa-expert-physical-fitness-assessment) | 無合用 MP4 或未完整取得 | —
+[922236](https://www.dvidshub.net/video/922236/2024-region-vii-best-warrior-competition-physical-assessment) | 無合用 MP4 或未完整取得 | —
+[893940](https://www.dvidshub.net/video/893940/2023-army-reserve-expert-soldier-badge-day-1) | 無合用 MP4 或未完整取得 | —
+[1023063](https://www.dvidshub.net/video/1023063/b-roll-dark-knight-competition-tests-military-police-soldiers-latvia-sept-7-11-2026) | 無合用 MP4 或未完整取得 | —
+[992795](https://www.dvidshub.net/video/992795/ready-new-aft-heres-you-need-know) | 直片未見完整事件 | `f01689b86cc1134802612b29c191c3fcb3c7030f181cb336ef4e339845f8afd4`
+[871614](https://www.dvidshub.net/video/871614/setaf-af-january-24-2023-acft) | 動態模糊 | `8b6f2ed6ce7da8c28b6dd512ea402242eb54cead2c1566ce5a3800bd31edfb4d`
+[861489](https://www.dvidshub.net/video/861489/85th-us-army-reserve-support-command-agr-acft) | 前景器材及草地遮擋 | `5bec188a3bd7827e3252d638496be3e83cbc472a616814a836f6a491c20bcada`
+[854284](https://www.dvidshub.net/video/854284/us-army-forces-command-best-squads-compete-acft-lrc-and-gfg-b-roll) | 夜景 | `2c0758965be5a4c44dfad511a4ef2319747a3ea853b706aafb6aab7085048d52`
+[878662](https://www.dvidshub.net/video/878662/usag-benelux-best-warrior-competition-acft-b-roll) | 無合用 MP4 或未完整取得 | —
+[663972](https://www.dvidshub.net/video/663972/us-army-reserve-soldiers-experience-acft-first-time-b-roll) | 67 秒側面切至正面 | `cae20a7c3929a82ddd331596df605d2e9ff5f24a2f18381521185fceae5df8f6`
+[881938](https://www.dvidshub.net/video/881938/army-combat-fitness-test) | 15–18 秒兩人切鏡，欠遮擋前參照 | `7acd9beea4d96060750e16087a8fc98c1886d8e82fc2b469408566d3cdfc527f`
+[844670](https://www.dvidshub.net/video/844670/army-combat-fitness-test) | 訪問穿插運動 | `5de8a0b490e3f53e33a7280365ecda1c13b776eaef0ed07fec458e1f5abbb775`
+[764569](https://www.dvidshub.net/video/764569/orw-acft-train-trainer) | 遠景 | `181d7009d37941cd8f68f469973830beba9e593dcdcbdeb66d5d9432e511deaf`
+[657143](https://www.dvidshub.net/video/657143/caribbean-geographical-command-troops-train-acft) | 未見完整週期 | `e687eb96e0f2432ee9e633067859c9a1cfbb2d1d7a0d7b54e1e375ffc090a710`
+[972789](https://www.dvidshub.net/video/972789/usasoc-best-squad-competition-aft) | 無合用 MP4 或未完整取得 | —
+[974157](https://www.dvidshub.net/video/974157/usaeur-af-best-squad-competition-2025-army-fitness-test) | 夜景及平板支撐 | `3e40848d47aa668196de9a741fd7db9135e4bef8f2b84d9b0b483d704d9b41a3`
+[970714](https://www.dvidshub.net/video/970714/competitors-undertake-army-fitness-test-2025-national-best-warrior) | Z，0–7 秒 | `f8e202212665f14faafb49d178d121cc0b89c269ec2ef74523d59769b22c069c`
+[987547](https://www.dvidshub.net/video/987547/iron-heroes-aft) | 暗、前景遮擋 | `4f10193492958912742dca2cfe88c376e39152a105fcf9a64098b15fe92588bf`
+[996681](https://www.dvidshub.net/video/996681/army-fitness-test-b-roll) | 無合用 MP4 或未完整取得 | —
+[977033](https://www.dvidshub.net/video/977033/us-army-drill-sergeant-year-competition-army-fitness-test-b-roll-2) | 無合用 MP4 或未完整取得 | —
+[998807](https://www.dvidshub.net/video/998807/army-fitness-test-b-roll-package) | 無合用 MP4 或未完整取得 | —
+[1016826](https://www.dvidshub.net/video/1016826/b-roll-usareur-af-best-squad-competition-2026-day-1-army-fitness-test) | 無合用 MP4 或未完整取得 | —
+
+另查 Pexels 12 頁及 Pixabay 6 頁，未取得可核實使用條件嘅片源。Mixkit 24308、11766、32308、24383、24277、24273 限個人用途，排除。未取得原檔無雜湊。37 個新原檔 SHA-256 互異，亦無撞上原 P5 19 個及早前 24 個原檔。人物、場景、動作另按畫面篩查。身份數為目測，無法排除跨片同人或未察覺嘅重剪。多人畫面及低光增加身份判讀難度。衣物、陰影、手錶及取樣頻率影響人工落點。單人重複動作及共用點選令事件相關。無第二位標註者覆核。結果限今批新片，不能當作跨場景達標證據。
+
+### 補樣本本機驗算
+
+`research/cache/219/p5/supplement` 內 `frozen` SHA-256 為 `c69f86e5fddd6b8b2e44c8880b3d0b90d0bc19f495d60cb15c8aaafbe5009b19`，`points` 為 `3218d93e80349a4b40a5be95c75cce5775ba8c4e294054c177682b34e45b47d0`。凍結內容包括判準、點選、逐幀參照、事件表、來源表及四段影片。原始網址另存 urls、urls2、urls3、pages、navyurl。研究檔案僅在本機。沿用 P5 Natural 及原模型，離線新偵測只跑新片 1,858 幀。重算用現有 trace。
+
+~~~sh
+p="$PWD/Tools/Bench"
+cd research/cache/219/p5/supplement
+shasum -a 256 -c frozen
+python3 "$p/visibility219.py" score <trace | cmp - events.csv
+python3 verify.py
+python3 aggregate.py
+~~~
+
+另按逐幀記錄核算新增 337 幀 × 3 模式、33 組結果。P5 可見性及原評測測試各 5/5 通過。只更新報告，無改模型、追蹤器或評分程式。未做手機測試。
