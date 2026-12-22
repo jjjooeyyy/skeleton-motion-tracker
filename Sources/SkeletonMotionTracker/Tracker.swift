@@ -113,6 +113,8 @@ public struct TrackingResult: Sendable {
     public let swapped: Bool
     /// Suspect visible chains only. Missing joints must still be checked separately.
     public let suspectBends: Set<Joint>
+    /// Isolated push-up shoulder outlier omitted from pose. No substitute measurement.
+    public internal(set) var rejectedShoulder: Joint? = nil
 }
 
 public struct SubjectTracker: Sendable {
@@ -122,6 +124,7 @@ public struct SubjectTracker: Sendable {
 
     fileprivate let acquisitionExercise: PoseQualityAnalyzer.Exercise?
     private var exerciseAcquisition = ExerciseAcquisition()
+    private var shoulders = ShoulderHistory()
     private var sawCrowd = false
     private var tappedPushUp = false
 
@@ -250,13 +253,22 @@ public struct SubjectTracker: Sendable {
         if index >= 0 { state = held ? .tracking : .acquired }
         else if locked { state = .withheld }
         else { state = held ? .lost : .searching }
+        var output = lock.previous
+        var rejected: Joint?
+        if acquisitionExercise == .pushUp, index >= 0, decision.usable, !decision.swapped {
+            if !held { shoulders = ShoulderHistory() }
+            rejected = shoulders.check(Frame(raw: output), in: interior, at: now)
+            if let rejected { output.present &= ~(1 << rejected.rawValue) }
+        } else {
+            shoulders = ShoulderHistory()
+        }
         return TrackingResult(state: state, reason: TrackingReason(decision.reason),
                               lockID: locked ? generation : nil, detectionIndex: index >= 0 ? (seedIndex ?? index) : nil,
-                              pose: index >= 0 ? Frame(raw: lock.previous) : nil,
-                              usable: decision.usable, complete: decision.complete, swapped: decision.swapped,
+                              pose: index >= 0 ? Frame(raw: output) : nil,
+                              usable: decision.usable, complete: decision.complete && rejected == nil, swapped: decision.swapped,
                               suspectBends: decision.suspectBends == 0 ? [] : Set(Joint.allCases.filter {
                                   decision.suspectBends & (1 << $0.rawValue) != 0
-                              }))
+                              }), rejectedShoulder: rejected)
     }
 
     /// Start a new lock at a tap in normalized detector coordinates.
@@ -324,6 +336,7 @@ public struct SubjectTracker: Sendable {
 
     public mutating func reset() {
         tappedPushUp = false
+        shoulders = ShoulderHistory()
         st_reset(&lock)
         exerciseAcquisition = ExerciseAcquisition()
         sawCrowd = false
