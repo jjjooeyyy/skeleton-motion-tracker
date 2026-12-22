@@ -254,3 +254,94 @@ python3 ../../../Tools/Bench/test_natural219.py
 ~~~
 
 本機 Python 逐事件另算連續匹配、恢復幀、錯選、失鎖、未鎖、難辨及首幀誤差，與 CSV 吻合。原測試 4/4、新測試 1/1 通過。只重播快取，無重新偵測、模型或追蹤器修改。
+
+## P5 新片驗收，分開部分可見及清楚可見
+
+**樣本未達標。** 4 條新片，按畫面分辨 5 人、10 次自然腕部遮擋。距 10 人、30 次差 5 人、20 次。10 次均先部分後清楚，直接清楚、只見部分、始終未清楚或可見性不確定各 0。當中 4 人、8 次具完整身份及腕心參照，距目標差 6 人、22 次。A1 正面髖部被遮，B1 髖部出框，兩次腕心清楚但無法核實身份。兩次均保留在總分母，無成功或定位精度。未觀察到嘅可見性類別只做程式邊界測試。
+
+模式 | 全部確認成功 | 完整參照成功 | 完整參照失敗 | 身份缺標 | 未鎖 | 失鎖 | 錯選 | 難辨（含缺標） | 首清楚腕誤差中位數（有效數）
+---|---|---|---|---|---|---|---|---|---
+自動 | 7/10 | 7/8 | 1 | 2 | 0 | 0 | 1 | 3 | 0.0712（7）
+直接點選 | 7/10 | 7/8 | 1 | 2 | 0 | 0 | 0 | 3 | 0.0704（8）
+預覽後點選 | 7/10 | 7/8 | 1 | 2 | 0 | 0 | 0 | 3 | 0.0704（8）
+
+三模式均有 6 次首清楚幀即成功（A2–4、M1、F1–2），F3 延遲 1 幀即 33.3 ms，誤差由 0.1047 降至 0.0928。成功中位數 0 ms。其餘 3 次至 100 ms 未確認恢復。多人 C1 自動起初選 #1，唯一匹配為 #7。兩種點選首清楚腕誤差均為 0.0583，但第 20 幀未能唯一配對，連續性失敗。錯選同難辨可重疊。無法用未鎖為零推斷全程跟對人。
+
+### 判準及凍結
+
+沿用 8e5b48c 工作樹、48280c5 追蹤器及原模型，核對 CLI、模型及權重雜湊。先定判準，再按未疊加輸出嘅原畫面逐格檢視。分兩批，各批先凍結原片摘錄、目標、左右側、點選、可見性及逐格參照，再自行偵測一次，三模式共用。第二批搜尋前已見首批結果，無改標、調參或按成績挑選事件。兩批均未用作開發調參。單人標註，非外部盲審。透視、衣物、動態模糊、30 Hz 取樣及來源是否鏡像仍有不確定性。多個事件來自同一人，不能視作獨立參加者。Mac 離線影片時間，無真機延遲結論。
+
+- H 為腕關節被遮，仍可能見手指。至少兩個連續 H。P 只見腕部邊緣或部分交界。U 為無法判別。H、P、U 一律無腕心座標，無插值，不計位置或成功。C 須可辨認手掌與前臂交界及腕心，逐幀實標。首次 P 只計遮擋後至首次 C 之前。直接 C 無 P，無 C 不記清楚時間或間隔，留在 manifest。
+- 由遮擋前最後可見幀至首次成功或窗末，要求同一非空鎖及唯一身份配對。逐幀近側肩髖置信度各 ≥0.30，誤差各 ≤0.50 當幀軀幹長。缺肩髖不得過關。首次 C 至 +3 幀含首尾，只計 C。原腕量度置信度 ≥0.30，誤差 ≤0.10，須有 smoothed 量度及無換側。位置統計只取首 C 已鎖並選中唯一配對嘅有效量度，與連續身份成功分開計。
+- A 黑衣單人，鏡頭繞行。F 戴口罩、背負藍色槓片。兩者近左肩髖、遠右腕。B 紋身黑衣，C 前排黃紋黑帽，M 前排紅短褲，均近右肩髖、遠左腕。按人體朝向及衣物連續性判側，無翻轉。按左上原點、640×360 點選，A 第 4 幀 (401,178)，B 第 18 幀 (113,158)，C 第 15 幀 (180,202)，M 第 54 幀 (201,154)，F 第 30 幀 (294,163)。自動及預覽保留摘錄起始畫面，包括 M、F 點選前切鏡。
+
+幀號從摘錄零起算，時間為來源起秒加幀號除 30，精度受轉幀影響。
+
+事件 | H 幀 | 首 P 幀 / 原片秒 | 首 C 幀 / 原片秒 | 間隔幀 / ms
+---|---|---|---|---
+A1 | 16–21 | 22 / 110.733 | 24 / 110.800 | 2 / 66.7
+A2 | 55–68 | 69 / 112.300 | 71 / 112.367 | 2 / 66.7
+A3 | 90–113 | 114 / 113.800 | 116 / 113.867 | 2 / 66.7
+A4 | 141–159 | 160 / 115.333 | 163 / 115.433 | 3 / 100.0
+C1 | 20–23 | 24 / 33.800 | 28 / 33.933 | 4 / 133.3
+B1 | 25–29 | 30 / 25.000 | 31 / 25.033 | 1 / 33.3
+M1 | 77–83 | 84 / 40.800 | 88 / 40.933 | 4 / 133.3
+F1 | 46–47 | 48 / 176.600 | 51 / 176.700 | 3 / 100.0
+F2 | 88–89 | 90 / 178.000 | 93 / 178.100 | 3 / 100.0
+F3 | 131–132 | 133 / 179.433 | 136 / 179.533 | 3 / 100.0
+
+### P5 來源
+
+親自搜尋 DVIDS push-up challenge、physical fitness test、hand release pushup、pushup record 等。先排除 P1–4、2.18、Commons、Penn 及明顯同場重剪或已用參加者，如 1031652、977887。26 個新候選，19 條完整下載。逐頁核對 PUBLIC DOMAIN，遵守 [DVIDS 使用限制](https://www.dvidshub.net/about/copyright)。逐檔 SHA-256 去重並比對上輪 24 個原檔，另按場景、人物及動作篩查。無法保證辨出所有重剪。每秒抽幀最多首 64 秒，再查候選區間及部分長片後段。下列判斷限已看段落。只保留本機研究副本，無再發佈。
+
+來源 | 片段或篩選結果 | 原檔 SHA-256
+---|---|---
+[996766](https://www.dvidshub.net/video/996766/1st-mission-support-command-conduct-army-fitness-test) | 低光及遠景 | `93bc09c487cb15a624c30ff6accd20a473b14f42d0e73e9994dae996b4536d14`
+[56744](https://www.dvidshub.net/video/56744/sustainer-challenge-b-roll) | 非完整掌上壓鏡頭 | `603d68e8ed438340de83ca935828e6921a0ff63582923e6909d775abb2f71d03`
+[767106](https://www.dvidshub.net/video/767106/fit-fight) | A 110–116 秒，正面轉側面及後斜，Brittni Capozzi | `5f2fa7f23fe46491f2a8657c63c0280318b7ca43e5d7f61317dc4e2bd2c0a367`
+[89244](https://www.dvidshub.net/video/89244/air-force-news-fitness-challenge) | 無可用已核准 MP4 | —
+[120248](https://www.dvidshub.net/video/120248/spotlight-korea-push-up-challenge) | 無可用已核准 MP4 | —
+[986231](https://www.dvidshub.net/video/986231/mcas-iwakuni-hhs-vs-jmsdf-friendly-competition) | 拔河等項目 | `fb7e2f0a993aec9cd566074fde96a72c6dbcfb5cd0d9f21dbbe3fb7fbf4cc710`
+[904875](https://www.dvidshub.net/video/904875/sustainment-soldiers-celebrate-marne-birthday-with-fitness-challenge) | 夜景及遠景 | `679e408308b7a5ccbdb6f97876de04f9629a985f7acf287bac107afedfa3f4b1`
+[551828](https://www.dvidshub.net/video/551828/spiderman) | 無清楚完整遮擋 | `3a3ff470a0c8cd8ed1a7ed7b49f585fa453b000fcd75f3c4ecfd31a0cf4f3fd0`
+[749687](https://www.dvidshub.net/video/749687/cofit-19-challenge-day-11) | 轉換平板支撐 | `d185bd0871661e1ffb5a604e438f9123902e7caa79059e4ca93faf0ae3dd67d9`
+[345411](https://www.dvidshub.net/video/345411/army-physical-fitness-test) | 低光 | `2d10435fa5e5105775012efad670b9eecbcb8ead4a4ce1088902fe0d68ae766b`
+[957989](https://www.dvidshub.net/video/957989/41st-fab-soldiers-conduct-expert-physical-fitness-assessment) | 超下載上限，未重試 | —
+[898506](https://www.dvidshub.net/video/898506/us-army-best-squad-competition-day-1-expert-physical-fitness-assessment-b-roll) | 超下載上限，未重試 | —
+[956260](https://www.dvidshub.net/video/956260/broll-setaf-af-conducts-lions-legacy-physical-training-event) | B 24–29、C 33–38 秒，多人對拍，Olivia Ward | `29be6ee88dfb0bfec105a5eb429332824a1ac26c207ca93c2ebad1a8dc8b4383`
+[606555](https://www.dvidshub.net/video/606555/german-armed-forces-proficiency-badge-fitness-test-and-army-physical-fitness-test) | 夜景 | `16de5b5012f899b23635e45359e733871a7a45ddafdc4e2a15a46783ec2a2078`
+[847170](https://www.dvidshub.net/video/847170/fuerzas-comando-2022-physical-conditioning-test) | 超下載上限，未重試 | —
+[855352](https://www.dvidshub.net/video/855352/b-roll-recruit-physical-fitness-testing-us-coast-guard-training-center-cape-may) | 超下載上限，未重試 | —
+[1003231](https://www.dvidshub.net/video/1003231/21st-theater-sustainment-command-best-squad-competition-2026-expert-physical-fitness-assessment-reel) | 畫面太暗 | `2d482c9389ec8e2fbbe569cb47560db0a3bd5f022bffc39de86595dedc136aa1`
+[924219](https://www.dvidshub.net/video/924219/competitors-take-part-fuerzas-comando-physical-test) | 超下載上限，未重試 | —
+[311521](https://www.dvidshub.net/video/311521/pushup-record) | 遠景及訪問 | `85c2c3db2baecb6b9f6936c236c4ae6b1893a7d291683d76bc3aaf28650535df`
+[427992](https://www.dvidshub.net/video/427992/us-marines-fatigue-bodies-fire-weapons) | 裁走腕部 | `f25ed637b5e3758149d0bcdbd9b8042cb13e940a217934f5dd3b2625901e5009`
+[774050](https://www.dvidshub.net/video/774050/banded-push-ups-fitness-workout) | 遠腕持續難辨 | `2dd332cb4273096018a4cccef045cad3704e1eb96772794cd4b7072a7d798376`
+[825278](https://www.dvidshub.net/video/825278/2-minute-hand-release-pushup) | 無清楚遮擋週期 | `539deffcd2da1021909a3d306012576bc76e36f077bdc3207494deb7ce2f7cf9`
+[795320](https://www.dvidshub.net/video/795320/acft-hand-release-pushup) | F 175–180 秒，負重斜側，Christopher Snell | `c1630c7859d1d4ebec51911311a463d754afb5d0afa36ac65e594015fb5f8b40`
+[590254](https://www.dvidshub.net/video/590254/bi-annual-eagle-challenge) | 其他運動 | `c954c23ff4cb30cb05ac235fda45e769392f563f0ea8a6332c8eaf52cc40dbc1`
+[143749](https://www.dvidshub.net/video/143749/pushup-challenge) | M 38–44 秒，多人斜側，Nicole Branch | `84fdd23b74d05ab5e8df23749fd5473b053ee0c27b837c167c7dd3f78b70dc7b`
+[1028599](https://www.dvidshub.net/video/1028599/usafa-pushup-record-attempt) | 空拍過遠 | `9a1ad3c59ae5703968981f2c5d9177f250dca5f5b27baab1acb3c3e38841a485`
+
+### P5 本機重現
+
+首批 points SHA-256 為 `6e94e4a6fe6e42785dffb35ff9073f440b9a18bda41c73c2e15f5ace1634c4f4`，第二批為 `0e99c303d40d3c6c6e74af49c7ebf77d1e7d05e52dd70df8b78dafcf7ed526a8`。各批 frozen 另記 protocol、subjects、影片及來源表雜湊。先依 P1 建置新版 Natural。使用本機已凍結嘅 810 幀新偵測，無需重抓或再推理。
+
+~~~sh
+p="$PWD/Tools/Bench"
+python3 -B "$p/test_visibility219.py"
+cd research/cache/219
+python3 -B "$p/test_natural219.py"
+runner="$PWD/natbuild/release/Natural"
+for batch in p5 p5/moreclips; do
+  (set -e
+   cd "$batch"
+   shasum -a 256 -c frozen
+   python3 "$p/visibility219.py" prepare
+   "$runner" --visibility >trace 2>audit
+   python3 "$p/visibility219.py" score <trace >events.csv)
+done
+(cd p5 && python3 verify.py)
+~~~
+
+本機另算 162 個參照幀 × 3 模式共 486 筆，核對 30 個事件模式組合、缺值、身份、誤差及恢復時間。P5 邊界測試 5/5、舊評測快取測試 5/5。只改評測及報告，無重跑 SDK、CLI 或 iOS 編譯。

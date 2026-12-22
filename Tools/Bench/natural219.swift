@@ -9,9 +9,20 @@ let required: [Landmark] = [.shoulder, .hip, .knee]
 let auditWrist = CommandLine.arguments.contains("--wrist-audit")
 var audit = ["subject,visible,mode,dt,reason,matches,selected,torsoError,wristStatus,confidence,error,oppositeError,measured,swapped"]
 // P4 uses only the original clear events. Missing wrists cannot score.
-let perFrame = CommandLine.arguments.contains("--frame-labels")
+let visibility = CommandLine.arguments.contains("--visibility")
+let perFrame = visibility || CommandLine.arguments.contains("--frame-labels")
 var labels = [String: [Double]]()
-if perFrame {
+if visibility {
+    for line in try String(contentsOfFile: "points", encoding: .utf8).split(separator: "\n") {
+        let row = line.split(separator: " ")
+        let clear = row[2] == "C"
+        precondition(["C", "H", "P", "U"].contains(row[2]) && row.count == (clear ? 9 : 7))
+        let key = row.prefix(2).joined(separator: " ")
+        precondition(labels[key] == nil)
+        // Missing torso truth cannot establish identity. Never borrow a wrist.
+        labels[key] = row[3...6].contains("-") ? [] : row.dropFirst(3).map { Double($0)! }
+    }
+} else if perFrame {
     for line in try String(contentsOfFile: "../points", encoding: .utf8).split(separator: "\n") {
         let row = line.split(separator: " ")
         precondition(row.count == 10)
@@ -77,10 +88,15 @@ for line in try String(contentsOfFile: "labels", encoding: .utf8).split(separato
             let lock = result?.lockID
             let lost = acquired && (lock == nil || lock != lastLock)
             if active, let lock { acquired = true; lastLock = lock }
-            guard i >= visible-2 else { continue }
+            guard i >= (visibility ? Int(fields[0])! : visible-2) else { continue }
             let dt = i-visible
-            let key = "\(subject[0]) \(visible) \(dt)"
+            let key = visibility ? "\(subject[0]) \(i)" : "\(subject[0]) \(visible) \(dt)"
             let reference = perFrame ? labels[key]! : original
+            if reference.isEmpty {
+                print(subject[0], visible, fields[2], mode, dt, lock.map(String.init) ?? "-", acquired, lost,
+                      -1, result?.detectionIndex ?? -1, Double.infinity, false)
+                continue
+            }
             let length = hypot(reference[0]-reference[2], reference[1]-reference[3])
             precondition(length > 0)
             func error(_ p: Sample?, _ x: Double, _ y: Double) -> Double {
