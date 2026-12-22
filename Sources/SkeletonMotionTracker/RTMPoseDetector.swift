@@ -127,6 +127,7 @@ public final class RTMPoseDetector {
 
     private struct Body {
         let pose: Frame
+        var traceID = -1
         let score: Float
         let torso: [CGPoint]
         let length: Double
@@ -172,33 +173,49 @@ public final class RTMPoseDetector {
 
     /// A second crop can refine a measured point. Never introduce a new
     /// joint, boost its confidence, or combine ambiguous body matches.
-    static func consensusPose(_ pose: Frame, alternatives: [Frame]) -> Frame {
+    static func consensusPose(_ pose: Frame, alternatives: [Frame],
+                              audit: PoseTrace.Fusion? = nil) -> Frame {
         let anchors: [Joint] = [.leftShoulder, .leftHip, .rightShoulder, .rightHip]
         func distance(_ a: Sample, _ b: Sample) -> Double {
             hypot((a.x - b.x) * pose.width, (a.y - b.y) * pose.height)
         }
         guard let a = pose[.leftShoulder], let b = pose[.leftHip],
-              let c = pose[.rightShoulder], let d = pose[.rightHip] else { return pose }
+              let c = pose[.rightShoulder], let d = pose[.rightHip] else { audit?.reason = "missingAnchor"; return pose }
         let length = (distance(a, b) + distance(c, d)) / 2
-        let matches = alternatives.filter { other in
-            pose.width == other.width && pose.height == other.height && pose.timestamp == other.timestamp &&
+        let matches = alternatives.indices.filter { index in
+            let other = alternatives[index]
+            return pose.width == other.width && pose.height == other.height && pose.timestamp == other.timestamp &&
             anchors.allSatisfy { joint in
                 guard let x = pose[joint], let y = other[joint] else { return false }
                 return distance(x, y) < 0.30 * length
             }
         }
-        guard matches.count == 1, let other = matches.first,
-              anchors.allSatisfy({ min(pose[$0]?.confidence ?? 0, other[$0]?.confidence ?? 0) >= 0.5 })
-        else { return pose }
+        audit?.aligned = matches
+        guard matches.count == 1, let index = matches.first else {
+            audit?.reason = matches.isEmpty ? "noAlignedTorso" : "ambiguous"
+            return pose
+        }
+        let other = alternatives[index]
+        guard anchors.allSatisfy({ min(pose[$0]?.confidence ?? 0, other[$0]?.confidence ?? 0) >= 0.5 })
+        else { audit?.reason = "weakAnchor"; return pose }
+        audit?.reason = "aligned"
         var samples = [Joint: Sample]()
         for joint in Joint.allCases {
             guard let point = pose[joint] else { continue }
             samples[joint] = point
-            if let next = other[joint], next.confidence > max(0.55, point.confidence + 0.02),
-               distance(point, next) < 0.20 * length {
+            if let next = other[joint] {
+                guard next.confidence > max(0.55, point.confidence + 0.02) else {
+                    audit?.joints[String(describing: joint)] = "confidence"
+                    continue
+                }
+                guard distance(point, next) < 0.20 * length else {
+                    audit?.joints[String(describing: joint)] = "distance"
+                    continue
+                }
+                audit?.joints[String(describing: joint)] = "average"
                 samples[joint] = Sample(x: (point.x + next.x) / 2, y: (point.y + next.y) / 2,
                                         confidence: point.confidence)
-            }
+            } else { audit?.joints[String(describing: joint)] = "missingAlternative" }
         }
         return Frame(width: pose.width, height: pose.height, timestamp: pose.timestamp, samples: samples)
     }
@@ -246,12 +263,19 @@ public final class RTMPoseDetector {
     /// Supply top-left pixel boxes, or use the configured person detector.
     /// Explicit boxes disable crop history and automatic fallback.
     public func detect(_ buffer: CVPixelBuffer, timestamp: Double, boxes: [CGRect]? = nil) throws -> [Frame] {
+        try detect(buffer, timestamp: timestamp, boxes: boxes, trace: nil)
+    }
+
+    @_spi(Diagnostics) public func detect(_ buffer: CVPixelBuffer, timestamp: Double,
+                                         boxes: [CGRect]? = nil, trace: PoseTrace?) throws -> [Frame] {
         let source = CIImage(cvPixelBuffer: buffer)
+        trace?.size = source.extent.size
         let size = source.extent.size
         let vision = consensus && boxes == nil ? RectangleJob {
             try self.visionBoxes(buffer, size: size)
         } : nil
         defer { vision?.wait() }
+        var fullImage = false
         var candidates = boxes ?? []
         if boxes == nil {
             if let personModel, let personInput {
@@ -259,9 +283,10 @@ public final class RTMPoseDetector {
             } else {
                 candidates = try visionBoxes(buffer, size: size)
             }
-            if candidates.isEmpty { candidates = [source.extent] }
+            if candidates.isEmpty { fullImage = true; candidates = [source.extent] }
         }
-        func measure(_ box: CGRect, since time: Double) throws -> Body? {
+        let origin = boxes != nil ? "explicit" : (personModel != nil ? "YOLOX" : "Vision")
+        func measure(_ box: CGRect, since time: Double, sourceName: String, fallback: String) throws -> Body? {
             guard !box.isEmpty, !box.isInfinite, box.intersects(source.extent) else { return nil }
             let crop = Self.crop(box)
             let scale = 288 / crop.width
@@ -275,12 +300,28 @@ public final class RTMPoseDetector {
             guard let x = result.featureValue(for: "simcc_x")?.multiArrayValue,
                   let y = result.featureValue(for: "simcc_y")?.multiArrayValue else { throw Failure.invalidOutput }
             let frame = try Self.decode(x: x, y: y, crop: crop, size: size, timestamp: timestamp)
-            return Body(frame, sourceTime: time)
+            var body = Body(frame, sourceTime: time)
+            if let trace {
+                let id = trace.record(frame, source: sourceName, box: box, crop: crop, time: time,
+                                      score: body?.score, decision: fallback)
+                body?.traceID = id
+            }
+            return body
         }
-        var current = try candidates.compactMap { try measure($0, since: timestamp) }
+        func finish(_ bodies: [Body], alternatives: [Frame]? = nil) -> [Frame] {
+            bodies.map { body in
+                let audit = trace?.output(body.traceID)
+                let result = alternatives.map { Self.consensusPose(body.pose, alternatives: $0, audit: audit) } ?? body.pose
+                audit?.output = PoseTrace.points(result)
+                return result
+            }
+        }
+        var current = try candidates.compactMap {
+            try measure($0, since: timestamp, sourceName: fullImage ? "fullImage" : origin, fallback: "duplicate")
+        }
         guard boxes == nil, personModel != nil else {
             reset()
-            return current.map(\.pose)
+            return finish(current)
         }
 
         // The previous pose only defines the search area. Every returned
@@ -293,13 +334,20 @@ public final class RTMPoseDetector {
         for prior in previous {
             if current.contains(where: { prior.near($0, 0.70) && $0.score >= 0.52 &&
                                          $0.length >= 0.70 * prior.length }) { continue }
-            if let box = prior.box(0.45), let fresh = try measure(box, since: prior.sourceTime),
-               prior.near(fresh, 0.65) { current.append(fresh) }
+            if let box = prior.box(0.45), let fresh = try measure(box, since: prior.sourceTime, sourceName: "history", fallback: "priorDistance"),
+               prior.near(fresh, 0.65) {
+                trace?.measurements[fresh.traceID].decision = "duplicate"
+                current.append(fresh)
+            }
         }
         if !current.contains(where: { $0.score > 0.50 }) {
             let lower = CGRect(x: 0.23 * size.width, y: 0.42 * size.height,
                                width: 0.54 * size.width, height: 0.51 * size.height)
-            if let fresh = try measure(lower, since: timestamp), fresh.score > 0.50 { current.append(fresh) }
+            if let fresh = try measure(lower, since: timestamp, sourceName: "lower", fallback: "weakLower"),
+               fresh.score > 0.50 {
+                trace?.measurements[fresh.traceID].decision = "duplicate"
+                current.append(fresh)
+            }
         }
         var kept = [Body]()
         for body in current.sorted(by: { $0.score > $1.score }) {
@@ -311,17 +359,22 @@ public final class RTMPoseDetector {
            body.score < 0.70 || [Joint.leftHip, .rightHip, .leftKnee, .rightKnee].contains(where: {
                (body.pose[$0]?.confidence ?? 0) <= 0.5
            }), prior.near(body, 0.55), let box = prior.box(0.35),
-           let fresh = try measure(box, since: body.sourceTime),
+           let fresh = try measure(box, since: body.sourceTime, sourceName: "refit", fallback: "distanceOrScore"),
            prior.near(fresh, 0.48), fresh.score > body.score + 0.025 {
+            trace?.measurements[body.traceID].decision = "replacedByRefit"
             kept = [fresh]
         }
         recent = kept
-        guard let vision, kept.contains(where: { Self.canRefine($0.pose) }) else { return kept.map(\.pose) }
+        guard let vision, kept.contains(where: { Self.canRefine($0.pose) }) else { return finish(kept) }
         let rectangles = try vision.boxes()
         let alternatives = try (rectangles.isEmpty ? [source.extent] : rectangles).compactMap {
-            try measure($0, since: timestamp)?.pose
+            box -> Frame? in
+            guard let body = try measure(box, since: timestamp, sourceName: rectangles.isEmpty ? "fullImage" : "Vision",
+                                         fallback: "alternative") else { return nil }
+            trace?.alternatives.append(body.traceID)
+            return body.pose
         }
-        return kept.map { Self.consensusPose($0.pose, alternatives: alternatives) }
+        return finish(kept, alternatives: alternatives)
     }
 }
 #endif

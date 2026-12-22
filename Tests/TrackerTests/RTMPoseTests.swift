@@ -1,5 +1,5 @@
 import XCTest
-@testable import SkeletonMotionTracker
+@_spi(Diagnostics) @testable import SkeletonMotionTracker
 
 #if canImport(CoreML) && canImport(Vision)
 import CoreML
@@ -40,6 +40,25 @@ final class RTMPoseTests: XCTestCase {
         }
         let first = body(0.3, 0.7), second = body(0.34, 0.95)
         let combined = RTMPoseDetector.consensusPose(first, alternatives: [second])
+        for candidates in [[second], [first], [first, second], [], [body(nil, 1)], [body(0.9, 1)]] {
+            let audit = PoseTrace.Fusion(0)
+            let traced = RTMPoseDetector.consensusPose(first, alternatives: candidates, audit: audit)
+            let plain = RTMPoseDetector.consensusPose(first, alternatives: candidates)
+            for joint in Joint.allCases {
+                XCTAssertEqual(traced[joint]?.x, plain[joint]?.x)
+                XCTAssertEqual(traced[joint]?.y, plain[joint]?.y)
+                XCTAssertEqual(traced[joint]?.confidence, plain[joint]?.confidence)
+            }
+            if candidates.count == 1 {
+                XCTAssertEqual(audit.aligned, [0])
+                XCTAssertEqual(audit.joints["rightHip"], "confidence")
+                let x = candidates[0][.leftWrist]?.x
+                let expected = x == nil ? "missingAlternative" : x == 0.9 ? "distance" : x == 0.3 ? "confidence" : "average"
+                XCTAssertEqual(audit.joints["leftWrist"], expected)
+            } else {
+                XCTAssertEqual(audit.reason, candidates.isEmpty ? "noAlignedTorso" : "ambiguous")
+            }
+        }
         let wrist = try XCTUnwrap(combined[.leftWrist])
         XCTAssertEqual(wrist.x, 0.32, accuracy: 1e-6)
         XCTAssertEqual(wrist.confidence, 0.7)

@@ -2,10 +2,11 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Vision
-import SkeletonMotionTracker
+@_spi(Diagnostics) import SkeletonMotionTracker
 import ImageIO
 
 struct DetectionOptions {
+    var traceDirectory: URL?
     var consensus = false
     var people: URL?
     var rtmpose: URL?
@@ -122,6 +123,15 @@ enum Detector {
         }
         let rtm = try shared ?? options.rtmpose.map { try RTMPoseDetector(compiledModel: $0, personModelURL: options.people, consensus: options.consensus) }
         rtm?.reset()
+        var traceFile: FileHandle?
+        let run = options.traceDirectory.map { _ in UUID().uuidString }
+        if let directory = options.traceDirectory, let run {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let traceURL = directory.appendingPathComponent(url.lastPathComponent + "." + run + ".pose.jsonl")
+            try Data().write(to: traceURL, options: .withoutOverwriting)
+            traceFile = try FileHandle(forWritingTo: traceURL)
+        }
+        defer { try? traceFile?.close() }
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
@@ -187,7 +197,14 @@ enum Detector {
             }
 
             if let rtm {
-                frames = try rtm.detect(pixelBuffer, timestamp: seconds).map(Self.fixture)
+                let trace = run.map { PoseTrace(run: $0, clip: url.lastPathComponent,
+                                                frame: decoded - 1, timestamp: seconds) }
+                frames = try rtm.detect(pixelBuffer, timestamp: seconds, trace: trace).map(Self.fixture)
+                if let trace, let traceFile {
+                    var data = try JSONEncoder().encode(trace)
+                    data.append(10)
+                    try traceFile.write(contentsOf: data)
+                }
             } else if options.pushUpViews {
                 let primary = frames.map { f in
                     Frame(width: width, height: height, timestamp: seconds,

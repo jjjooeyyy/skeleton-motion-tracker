@@ -14,6 +14,7 @@ tracker-eval — desktop evaluation for the skeleton motion tracker
   tracker-eval run <video> [options]      detect, then measure the result
 
 detect options
+  --pose-trace true    save local RTMPose measurements and decisions in --out
   --consensus true     refine matched YOLOX poses with Vision crops
   --people <path>      optional compiled YOLOX People.mlmodelc with --rtmpose
   --rtmpose <path>     compiled RTMPoseX.mlmodelc on upright video
@@ -87,6 +88,12 @@ func detectionOptions(_ arguments: Arguments) throws -> DetectionOptions {
             throw DetectorError("--consensus true requires --people")
         }
         options.consensus = value == "true"
+    }
+    if let flag = arguments.value("pose-trace") {
+        guard ["true", "false"].contains(flag), flag == "false" || options.rtmpose != nil else {
+            throw DetectorError("--pose-trace true requires --rtmpose")
+        }
+        if flag == "true" { options.traceDirectory = URL(fileURLWithPath: arguments.value("out") ?? "tracker-eval-out") }
     }
     if let viewport = arguments.value("viewport") {
         let parts = viewport.lowercased().split(separator: "x")
