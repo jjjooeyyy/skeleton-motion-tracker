@@ -2,6 +2,7 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- Added standalone push-up, squat and curl demos with cached skeleton-only SVG reports.
 - Added Tools/TrackerWeb for loopback-only clip analysis and synchronized joint playback using TrackerEval.
 
 - Cleared the reusable RTMPose-X crop input buffer before each render, required

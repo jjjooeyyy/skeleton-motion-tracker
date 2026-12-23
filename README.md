@@ -304,3 +304,5 @@ The identity proxy uses the torso only when its previous diagonal is at least 4%
 X-Exercise 用 pushUp、squat 或 bicepCurl，X-Start 同 X-End 用原片秒數。
 成功回傳 TrackerEval --stream 嘅 records JSON 陣列，now 保留原片時間。
 只顯示 visible 關節，suspectBends 標記嘅關節角度當未知。
+
+[獨立運動 Demo 同純骨架結果預覽](Examples/README.md)涵蓋掌上壓、深蹲同彎舉。
