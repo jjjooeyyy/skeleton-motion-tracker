@@ -557,3 +557,66 @@ N4 共用 f972 主框右移重裁後左腕 x 由 419.38 變 476.46，f973 重裁
 - **盲核限制**：原片解像度僅 640×360 且 H.264 暗部有壓縮模糊；單一側視角令遠側肩肘全程被軀幹遮擋；遠側腕關節在 f474–478 仍全程陷於身體深黑投影並被深色手錶覆蓋，無法定位無遮擋腕心；本次屬 AI 原生視覺盲核診斷，並非人工標註真值。
 - **完整性**：9/9 幀（f470–478）原幀、原片 `n.mp4`／`navy.ogv`、`stage0_meta.json` 及已鎖定 `stage1_visibility.csv`、`stage2_laterality.csv` 經 `shasum -a 256 -c research/cache/220/nfixed/blind-n1/SHA256SUMS` 全部 `OK`，解盲前後階段 1、2 檔案未被改動。解盲表與疊圖雜湊另存於 `SHA256SUMS.unblind`。
 - **後續方向**：既已確認 f472–473 接納之 `x≈293–301` 屬非腕軀幹假點，而非真實解剖腕點，後續若要處置清空緩衝區於 N1 f476–477 的連鎖拒用，方向應在追查低置信度軀幹假點（f472–473 `conf 0.429–0.464`）被品質歷史接納為錨點的機制，而非放寬既有跳動／速度門檻或以預測補點；仍須以其他無遮擋清晰樣本獨立驗收並保留全部原成功條件。
+
+### 品質歷史錨點接納追查與獨立清晰手腕驗收（b8466e1 後，只作隔離診斷）
+
+**已定位根因，並完成 4 條獨立無遮擋清晰樣本驗收；正式程式碼、設定、跳動／速度門檻、原標註及評分全部維持不變。** `PoseQualityAnalyzer` 對寫入 `history[joint]` 錨點未設高於可見下限 `0.30` 的置信度要求，加上拒用幀不推進 `prior.time` 令下一幀速度門檻 `5 * (time - prior.time)` 容許距離倍增，使 N1 f472–473 低置信度非腕軀幹假點（`conf 0.429–0.464`）覆寫品質歷史錨點，進而令清空組 f474–477 已回位的高置信度腕點（`conf 0.701–0.913`）連續 4 幀遭拒。在隔離驗證中，僅收緊「冷啟動／過期後及跨拒用空隙大位移重設錨點」的寫入條件至 `conf >= 0.50`（`reanchor50`，不放寬跳動／速度門檻、不用預測補點），即可消除 N1 f474–477 連鎖拒用，且在 4 條全新無遮擋清晰獨立樣本（合計 5,818 次手腕觀測）與連續高速低置信邊界上均零誤傷。
+
+#### 根因鏈（N1 f468–478 與 8 幀差集覆核）
+
+1. **可見下限僅為 `0.30`**：`Sources/SkeletonMotionTracker/PoseQuality.swift:247-253` 以 `interior.contains(sample)` 判定進入 `visible[joint]`，底層經 `Sources/SkeletonMotionTracker/Tracker.swift:83-85` 呼叫 `Sources/TrackerCore/TrackerCore.cpp:556-560` `st_sample_is_visible`，僅要求 `sample.confidence >= 0.30f` 及位於內框內。f471–473（`clear` `conf = 0.455 / 0.464 / 0.429`；`shared` `0.446 / 0.443 / 0.424`）全數進入 `visible[.leftWrist]`。
+2. **雙框融合未能糾偏**：`Sources/SkeletonMotionTracker/RTMPoseDetector.swift:204-213` `consensusPose` 要求 Vision 替代點同時滿足 `next.confidence > max(0.55, point.confidence + 0.02)` 及 `distance(point, next) < 0.20 * length`。N1 `clear` f471–473 的 Vision 框左腕均落於正確側 `x≈404.1–408.5`，惟信心僅 `0.434–0.444 < 0.55`（且距 YOLOX 軀幹假點 `x≈292.6–296.1` 超出 `0.20 * torso`），故保留 YOLOX 軀幹假點。
+3. **比例檢查被跳過**：`Sources/SkeletonMotionTracker/PoseQuality.swift:266-282` 的 `unusualProportion` 要求同側肩與髖均 `min(a.confidence, b.confidence) >= 0.7`。N1 f470–473 左髖信心僅 `0.66–0.68 < 0.70`（`shared` 左肩亦僅 `0.66`），整側比例檢查直接 `continue` 略過；且同幀 `leftElbow` 亦同步跳至軀幹附近（`x≈318–327, conf 0.46–0.54`），前臂／軀幹比 `0.44–0.52` 仍在合理範圍。
+4. **速度門檻跨拒用幀倍增**：`Sources/SkeletonMotionTracker/PoseQuality.swift:257-263` 在 `time - prior.time <= 0.15` 內檢查 `travel > 0.35`（`>126 px`）與 `travel > 0.05 && travel > 5 * (time - prior.time)`（`>18 px` 且 `>1,800 px/s`）。
+   - f470 接納為錨點（`clear` `(402.3, 208.3), c=0.517`；`shared` `(408.1, 219.8), c=0.548`，`t=15.6667`）。
+   - f471（`dt = 33.3 ms`）跳至軀幹（`clear` `(296.1, 208.4), c=0.455`，位移 `106.17 px`；`shared` `(297.4, 229.3), c=0.446`，`111.13 px`），超出單幀速限 `60.0 px` 被判 `.excessiveSpeed`；`PoseQuality.swift:467-473` 保留 f470 錨點不推進 `prior.time`。
+   - f472（距 f470 `dt = 66.7 ms`）仍停留同一軀幹假點（`clear` `(294.9, 223.1), c=0.464`，位移 `108.45 px`；`shared` `(300.9, 236.3), c=0.443`，`108.46 px`）。因 `dt` 倍增，速度門檻容許距離由 `60 px` 增至 `120 px`（`1,627 px/s <= 1,800 px/s`），且 `<= 126 px`，遂以 `flags.isEmpty` 通過門檻。
+5. **錨點寫入欠缺置信度不對稱保護**：`PoseQuality.swift` 其他歷史狀態均設有高置信度下限（`calibration` L279、`anchors` L289、`velocity` L322、`repair` L343、`gaps` L375 為 `>= 0.70`；`squatShoulder` L301、`patch` L348 為 `>= 0.45`），惟 `PoseQuality.swift:319, 369` 寫入 `history[joint] = observation` 無任何高於 `0.30` 的置信度或跨拒用空隙保護，導致 f472（`c=0.443–0.464`）覆寫 f470 錨點。隨後 `clear` f473 停留 `(292.6, 223.8), c=0.429`，距已中毒的 f472 錨點僅 `2.38 px`（`72 px/s`），再次刷新錨點時間至 `t=15.7667`，令 f474–477（`x≈420–424, conf 0.701 → 0.837 → 0.875 → 0.913`）相對 `(292.6, 223.8)` 位移達 `128.15–131.69 px > 126 px` 連續遭拒，直至 f478（`166.7 ms > 150 ms`）錨點過期才恢復。
+
+**其餘 8 幀差集與 N3 核查**：
+- **同類低置信錨點中毒**：`N1 f452`（`shared` f450 `c=0.407` 超速拒後 f451 `c=0.414` 跨空隙覆寫錨點；`clear` f449–451 全 `<0.43`）、`N2 f576`（`clear` f575 `c=0.475` 覆寫 f574 `c=0.534`），以及 P5 `N3 f633–644`（f636 `c=0.481` 跨空隙進駐錨點並由 f637–642 `c=0.401–0.492` 續期，致 f644 高置信回位點 `c=0.789` 遭 `.excessiveSpeed` 誤拒）。
+- **非低置信中毒**：`N4 f973`（f970 拒後 f971 跨空隙寫入，但 `conf=0.608`）、`N4 f994`（f993 單幀位移 `57.1 px <= 60 px`、`conf=0.617` 寫入）及 `T4 f233`（前點 f232 `conf=0.735`，屬高置信平滑軌跡後單幀突跳 `70.6 px`），三者均屬遮擋幀（`H`）且非 `0.42–0.47` 低置信假點。
+
+#### 隔離錨點准入候選驗證（P5 四批 10 片全回歸，不改正式程式）
+
+於 `research/cache/220/anchor_audit/p5_sweep/` 以原原始碼副本編譯隔離二進位（沿用既有 `cfixed/full/{clear,shared}` 四批偵測，共 10 片、69 組事件模式、1,572 行、19 完整事件，跳動／速度門檻與 `display` 顯示門檻 `0.30` 均不變），比較下列僅收緊 `history[joint]` 寫入的候選方案：
+- `conf50`：僅 `sample.confidence >= 0.50` 才寫入 `history[joint]`。
+- `reanchor50` / `reanchor55`：連續單幀追蹤（`activePrior && prior.time == previousTime`）照常更新 `history[joint]`；僅於冷啟動／過期後（`!activePrior`）或跨拒用／缺幀空隙且位移超單幀速限（`prior.time != previousTime && distance(sample, prior.sample) > max(0.05, 5 * dt)`）時，要求 `sample.confidence >= 0.50`（或 `0.55`）才覆寫錨點。
+- `reanchor_ge_prior50`：同 `reanchor50`，但跨空隙覆寫時要求 `sample.confidence >= max(0.50, prior.sample.confidence)`。
+
+|隔離候選（`clear` 組）|自動／直接／預覽成功|錯選|對歷史 P5 差集（原 13）|對同輪共用差集（原 21）|相對 `clear` 基線|N1 `clear` f474–477|
+|---|---|---|---|---|---|---|
+|`baseline`（現行）|17／17／17|0|13（5 幀，含 `N1 476–477 P`）|21（7 幀）|+0／−0|474 S+J、475 S+J、476 J、477 J|
+|`conf50`|17／17／17|0|7（僅 3 `H` 幀：`N4 973/994, T4 233`）|6（僅 2 `H` 幀：`N4 973/994`）|+24／−0|**474–477 全 ok**|
+|`reanchor50`／`reanchor55`|17／17／17|0|7（同上 3 `H` 幀）|12（4 `H` 幀，無 `P` 幀）|+15／−3（`N3 637 H`）|**474–477 全 ok**|
+|`reanchor_ge_prior50`|17／17／17|0|4（2 `H` 幀：`N4 994, T4 233`）|9（3 `H` 幀）|+18／−3（`N3 637 H`）|**474–477 全 ok**|
+
+於同輪 `shared` 組（1,140 可用腕點）對照：`conf50` 維持 14／14／14、錯選 0、`+18/−0`；`reanchor50` 維持 14／14／14、錯選 0、`+9/−0`。`reanchor50` 在 `N3 637 (H)` 的 −3 筆為正確攔截距 f633 真點 `129.5 px` 的遮擋假跳，同時恢復 `N3 f644 (c=0.789)`。
+
+#### 獨立無遮擋清晰手腕樣本與獨立驗收
+
+經核對 `research/cache/SOURCES.md`、`research/cache/219/p5/`、`research/cache/clips/` 及 `/private/tmp/phase2.fLXPGZ/p37/public*.webm` 雜湊（曾初選的 `Army Combat Fitness Test- Hand-Release Push-Up (HRP) (Event 3).webm` 核實與 `public2.webm` 同雜湊 `77d28d30...`，已即時剔除），另從 Wikimedia Commons 下載 4 條 **100% 全新未曾用於 N1／P5 調參**的免費授權真人健身短片至 `research/cache/220/anchor_audit/clips/`，統一轉為無聲 H.264 MP4（全無旋轉元資料、零剪接鏡頭），並抽取 12 張無疊圖原幀（每片 20%、50%、80% 處）經原生讀圖逐張核實手腕清晰無遮擋，雜湊清單 `research/cache/220/anchor_audit/clips/SHA256SUMS` 全部 `OK`：
+
+|樣本|來源與授權|解像度／FPS／幀數|原檔 SHA-256（前 12 碼）／MP4 SHA-256（前 12 碼）|原生讀圖手腕可見性確認（無疊圖）|
+|---|---|---|---|---|
+|`indep_jjb`|Wikimedia Commons [File:Jumping_jacks_and_burpees.webm](https://commons.wikimedia.org/wiki/File:Jumping_jacks_and_burpees.webm)（CC BY-SA 4.0，0–15.0s）|640×480／29.97／450|`1c8370a29c52`／`5c67dc2b40df`|`f090/f225/f360` 正面全身、白牆藍墊高對比，雙腕全程清晰無遮擋，涵蓋快速開合跳擺臂與波比跳撐地|
+|`indep_okbs`|Wikimedia Commons [File:Overhead_Kettlebell_Squat.webm](https://commons.wikimedia.org/wiki/File:Overhead_Kettlebell_Squat.webm)（CC BY-SA 4.0，0–15.0s）|1280×720／25.0／375|`aea294413ccc`／`2de526c9e41e`|`f075/f187/f300` 正面戶外藍天高對比，雙腕高舉壺鈴全程無遮擋（`f075` 胸前架位短暫鄰近壺鈴）|
+|`indep_burpee`|Wikimedia Commons [File:Burpee.webm](https://commons.wikimedia.org/wiki/File:Burpee.webm)（CC BY-SA 4.0，0–12.1s）|640×358／30.0／362|`569a16575f2f`／`aa77cf384abd`|`f072/f181/f289` 側面戶外白牆，近側腕全程清晰、高速垂直撐地與跳起（`f072/f181` 底部有半透明字幕條）|
+|`indep_dsp`|Wikimedia Commons [File:How_To_Properly_Dumbbell_Shoulder_Press.webm](https://commons.wikimedia.org/wiki/File:How_To_Properly_Dumbbell_Shoulder_Press.webm)（CC BY 3.0，76.5–85.5s）|1920×1080／29.97／270|`0ce79a7d63b0`／`8499c559e426`|`f054/f135/f216` 坐姿上半身 1080p，解剖左腕全程無遮擋、高速度推舉（實測達 `2.35 H/s` = `2,538 px/s`）|
+
+以正式編譯 `tracker-eval`（`shared` 共用緩衝區）與隔離清空緩衝區（`clear`，`fixedFull MODE=clear`）分別跑完整 YOLOX + RTMPose-X + Vision 融合偵測，再於隔離品質檢查器比較 `baseline`、`conf50`、`reanchor50`、`reanchor55`、`reanchor_ge_prior50`（每組 1,458 幀，合計 5,818 次可用手腕觀測）：
+
+|樣本|共用 `shared` 可用幀／鎖切換失鎖|共用腕採用率（J／S 誤拒）|清空 `clear` 可用幀／鎖切換失鎖|清空腕採用率（J／S 誤拒）|共用 vs 清空像素差（均／中位／p95）|所有隔離候選相對基線差異|
+|---|---|---|---|---|---|---|
+|`indep_jjb`|448/450（0／0）|896/896 = 100.00%（0／0）|447/450（0／0）|894/894 = 100.00%（0／0）|0.02／0.00／0.00 px|**0 差異（+0/−0）**|
+|`indep_okbs`|375/376（0／0）|740/750 = 98.67%（0／0，10 筆 Prop）|375/376（0／0）|740/750 = 98.67%（0／0，10 筆 Prop）|0.35／0.00／1.18 px|**0 差異（+0/−0）**|
+|`indep_burpee`|362/362（0／0）|724/724 = 100.00%（0／0）|362/362（0／0）|724/724 = 100.00%（0／0）|2.27／1.00／8.77 px|**0 差異（+0/−0）**|
+|`indep_dsp`|270/270（0／0）|513/540 = 95.00%（0／0，27 筆 `outsideInterior`）|270/270（0／0）|540/540 = 100.00%（0／0）|8.15／6.58／21.74 px|**0 差異（+0/−0）**|
+
+- **中低置信度與快速移動分層檢查（4 片清空組匯總，2,908 腕次）**：`[0.30, 0.40)` 1/1、`[0.40, 0.50)` 7/7、`[0.50, 0.60)` 49/49、`[0.60, 1.00]` 2,841/2,851（其餘 10 筆全屬 `indep_okbs` 胸前架位比例異常，J/S 誤拒為 0）；速度 `1–2.5 H/s` 快速手腕（含 `indep_dsp` f3 左腕 `c=0.4704`、速度 `2.35 H/s` = `2,538 px/s`）169/172（J/S 誤拒 0）。`baseline`、`conf50`、`reanchor50`、`reanchor55`、`reanchor_ge_prior50` 在所有分組上完全一致、零誤傷。
+- **額外觀察**：`indep_dsp` 在 `shared` 模式下出現 27 次頂部出界（如 `y = −164.04` 判 `outsideInterior`），改用 `clear` 清空緩衝區後降至 0 次（採用率由 95.00% 升至 100.00%），再次佐證共用緩衝區補邊殘留會影響高舉過頭動作的邊界解碼。
+
+#### 風險與限制披露
+
+- **`conf50` 連續高速低置信邊界風險（已以合成邊界測試實證）**：於 `research/cache/220/anchor_audit/synth_fast_blur.txt` 構造 30 fps 平滑高速真實手腕（`3.0 H/s` = `0.10 H/幀`，遠低於 `5 H/s` 速限；f0、f5 `conf=0.80`，f1–f4 動態模糊 `conf=0.45`）。`conf50` 因 f1–f4 拒絕更新錨點，令錨點凍結於 f0，導致 f4（`133 ms <= 150 ms`，累計位移 `0.40 H > 0.35 H`）觸發 **假 `.jump` 誤拒**；`reanchor50` 因連續追蹤（`prior.time == previousTime`）照常推進錨點，**f0–f5 全數通過、零誤拒**。因此候選優先級應以 **`reanchor50` 優於純下限 `conf50`**。
+- **剩餘限制**：4 條獨立樣本無人工逐幀腕心真值，僅可驗證採用率、誤拒數、身份穩定性與共用／清空一致度；獨立樣本在 `[0.40, 0.50)` 區間樣本量僅 7 次（因清晰無遮擋真實手腕大多 `conf >= 0.60`），尚未涵蓋低光或極端動態模糊下長時間停留 `0.40–0.50` 的真實手腕；此外 `reanchor50` 仍無法覆蓋高置信遮擋跳點（`N4 f973/994`、`T4 f233`，其前點 `conf = 0.60–0.73`）。正式程式碼與設定暫不切換，待用戶確認方向及完成全套 SDK／CLI／真機驗收後再議。
