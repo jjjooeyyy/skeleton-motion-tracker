@@ -45,6 +45,9 @@ def report(rows, title, sport):
     label = '膝關節' if sport == 'squat' else '手肘'
     for row in rows:
         prepare(row, joints)
+        if sport == 'pushUp':
+            # 遠側（左）臂全程被軀幹遮擋，肘部貼近身體中線、幅度被低估，標為未知。
+            row['angles'][0] = None
     start, end = rows[0]['now'], rows[-1]['now']
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 590" width="940" height="590" font-family="sans-serif" fill="#162740">',
            '<rect width="940" height="590" fill="#f2f6f9"/>']
