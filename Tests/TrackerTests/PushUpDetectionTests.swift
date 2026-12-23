@@ -133,4 +133,51 @@ final class PushUpDetectionTests: XCTestCase {
         XCTAssertNotNil(tracker.pickSubject(x: 0.4, y: 0.35, in: [upright], requiring: [.shoulder, .hip],
                                             crop: full, interior: full, at: 0.03))
     }
+
+    func testMultiPersonPushUpCompetitionRequiresVisibleKnee() {
+        func pushUpPose(xOffset: Double, elbowBend: Double, kneeConfidence: Float, at time: Double) -> Frame {
+            // Horizontal torso with arm descending to floor; elbowBend shifts elbow outward to change elbow angle.
+            let shoulderX = xOffset
+            let elbowX = xOffset + elbowBend
+            let samples: [Joint: Sample] = [
+                .leftShoulder: .init(x: shoulderX, y: 0.40, confidence: 0.9),
+                .leftElbow: .init(x: elbowX, y: 0.52, confidence: 0.9),
+                .leftWrist: .init(x: shoulderX, y: 0.65, confidence: 0.9),
+                .leftHip: .init(x: shoulderX + 0.22, y: 0.44, confidence: 0.9),
+                .leftKnee: .init(x: shoulderX + 0.36, y: 0.48, confidence: kneeConfidence),
+            ]
+            return Frame(width: 640, height: 360, timestamp: time, samples: samples)
+        }
+
+        // Case 1: Two people in push-up stance; moving candidate has weak knee (< 0.38) -> must defer (nil), not pick runner-up.
+        var multiTracker = SubjectTracker(acquisitionExercise: .pushUp)
+        let bends = [0.00, 0.04, 0.09, 0.14, 0.18]
+        for (i, bend) in bends.enumerated() {
+            let t = Double(i) * 0.04
+            let moverNoKnee = pushUpPose(xOffset: 0.52, elbowBend: bend, kneeConfidence: 0.20, at: t)
+            let staticWithKnee = pushUpPose(xOffset: 0.10, elbowBend: 0.00, kneeConfidence: 0.90, at: t)
+            let selected = multiTracker.select([moverNoKnee, staticWithKnee],
+                                               requiring: [.shoulder, .hip], crop: full, interior: full, at: t)
+            XCTAssertNil(selected, "Frame \(i): winner without confident knee must defer lock")
+        }
+
+        // Once the winning candidate has a confident knee (>= 0.38), it locks immediately.
+        let tLock = 5 * 0.04
+        let moverWithKnee = pushUpPose(xOffset: 0.52, elbowBend: 0.18, kneeConfidence: 0.60, at: tLock)
+        let staticWithKnee = pushUpPose(xOffset: 0.10, elbowBend: 0.00, kneeConfidence: 0.90, at: tLock)
+        XCTAssertEqual(multiTracker.select([moverWithKnee, staticWithKnee],
+                                           requiring: [.shoulder, .hip], crop: full, interior: full, at: tLock), 0)
+
+        // Case 2: Single push-up athlete alongside a non-push-up bystander (inPosition.count == 1)
+        // still locks via the single-stance path even without a visible knee.
+        var soloTracker = SubjectTracker(acquisitionExercise: .pushUp)
+        let bystander = Frame(width: 640, height: 360, timestamp: 0, samples: [:])
+        for i in 0..<4 {
+            let t = Double(i) * 0.04
+            let soloNoKnee = pushUpPose(xOffset: 0.25, elbowBend: 0.0, kneeConfidence: 0.15, at: t)
+            let selected = soloTracker.select([soloNoKnee, bystander],
+                                              requiring: [.shoulder, .hip], crop: full, interior: full, at: t)
+            XCTAssertEqual(selected, i == 3 ? 0 : nil)
+        }
+    }
 }

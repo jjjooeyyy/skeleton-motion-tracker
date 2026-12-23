@@ -125,7 +125,7 @@ public final class RTMPoseDetector {
         return Self.suppress(candidates)
     }
 
-    private struct Body {
+    struct Body {
         let pose: Frame
         var traceID = -1
         let score: Float
@@ -159,6 +159,15 @@ public final class RTMPoseDetector {
                 result + hypot(pair.0.x - pair.1.x, pair.0.y - pair.1.y)
             }
             return sum < 4 * tolerance * max(length, other.length)
+        }
+
+        func supportedStep(_ other: Body) -> Bool {
+            guard torso.count == 4, other.torso.count == 4 else { return false }
+            let xs = torso.map(\.x), ys = torso.map(\.y)
+            guard let minX = xs.min(), let maxX = xs.max(),
+                  let minY = ys.min(), let maxY = ys.max() else { return false }
+            let limit = 0.45 * hypot(maxX - minX, maxY - minY)
+            return zip(torso, other.torso).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) <= limit }
         }
 
         func box(_ padding: Double) -> CGRect? {
@@ -254,6 +263,33 @@ public final class RTMPoseDetector {
         }
     }
 
+    static func clear(_ buffer: CVPixelBuffer) throws {
+        guard CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { throw Failure.allocation }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { throw Failure.allocation }
+        memset(base, 0, CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer))
+    }
+
+    static func render(_ source: CIImage, crop: CGRect, to buffer: CVPixelBuffer,
+                       context: CIContext, colorSpace: CGColorSpace) throws {
+        try clear(buffer)
+        let size = source.extent.size
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let scale = Double(width) / crop.width
+        let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                          tx: -crop.minX * scale, ty: (crop.maxY - size.height) * scale)
+        context.render(source.transformed(by: transform), to: buffer,
+                       bounds: CGRect(x: 0, y: 0, width: width, height: height),
+                       colorSpace: colorSpace)
+    }
+
+    static func shouldSkipHistory(_ prior: Body, matchedBy candidate: Body, at timestamp: Double) -> Bool {
+        prior.near(candidate, 0.70) && candidate.score >= 0.52 &&
+            candidate.length >= 0.70 * prior.length &&
+            (prior.sourceTime == prior.pose.timestamp || timestamp - prior.pose.timestamp > 0.05 || prior.supportedStep(candidate))
+    }
+
     static func canRefine(_ pose: Frame) -> Bool {
         [Joint.leftShoulder, .leftHip, .rightShoulder, .rightHip].allSatisfy {
             (pose[$0]?.confidence ?? 0) >= 0.5
@@ -289,12 +325,7 @@ public final class RTMPoseDetector {
         func measure(_ box: CGRect, since time: Double, sourceName: String, fallback: String) throws -> Body? {
             guard !box.isEmpty, !box.isInfinite, box.intersects(source.extent) else { return nil }
             let crop = Self.crop(box)
-            let scale = 288 / crop.width
-            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
-                                              tx: -crop.minX * scale, ty: (crop.maxY - size.height) * scale)
-            context.render(source.transformed(by: transform), to: input,
-                           bounds: CGRect(x: 0, y: 0, width: 288, height: 384),
-                           colorSpace: colorSpace)
+            try Self.render(source, crop: crop, to: input, context: context, colorSpace: colorSpace)
             let features = try MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: input)])
             let result = try model.prediction(from: features)
             guard let x = result.featureValue(for: "simcc_x")?.multiArrayValue,
@@ -332,8 +363,7 @@ public final class RTMPoseDetector {
                 $0.pose.width == size.width && $0.pose.height == size.height
         }
         for prior in previous {
-            if current.contains(where: { prior.near($0, 0.70) && $0.score >= 0.52 &&
-                                         $0.length >= 0.70 * prior.length }) { continue }
+            if current.contains(where: { Self.shouldSkipHistory(prior, matchedBy: $0, at: timestamp) }) { continue }
             if let box = prior.box(0.45), let fresh = try measure(box, since: prior.sourceTime, sourceName: "history", fallback: "priorDistance"),
                prior.near(fresh, 0.65) {
                 trace?.measurements[fresh.traceID].decision = "duplicate"

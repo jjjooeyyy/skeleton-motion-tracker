@@ -75,5 +75,74 @@ final class RTMPoseTests: XCTestCase {
                                               (second, 0.8), (second.offsetBy(dx: 60, dy: 0), 0.25)])
         XCTAssertEqual(kept, [first, second])
     }
+
+    func testRenderClearsPaddingPixelsAcrossCalls() throws {
+        var pixelBuffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary
+        let status = CVPixelBufferCreate(nil, 288, 384, kCVPixelFormatType_32BGRA, options, &pixelBuffer)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixelBuffer)
+
+        // Seed the reusable input buffer with non-zero bytes to simulate a prior crop.
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, []), kCVReturnSuccess)
+        let seedBase = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+        memset(seedBase, 0x7F, CVPixelBufferGetBytesPerRow(buffer) * 384)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        // Render a solid bright source image using a crop extending outside x < 0 and y < 0.
+        let source = CIImage(color: CIColor(red: 1, green: 0.5, blue: 0.25, alpha: 1))
+            .cropped(to: CGRect(x: 0, y: 0, width: 640, height: 360))
+        let crop = CGRect(x: -60, y: -120, width: 600, height: 800)
+        let context = CIContext(options: [.cacheIntermediates: false])
+        try RTMPoseDetector.render(source, crop: crop, to: buffer,
+                                   context: context, colorSpace: CGColorSpaceCreateDeviceRGB())
+
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+
+        // Column 0 (x = -60..-57.9) and top row 0 (y = -120) lie strictly outside source bounds and must be zero.
+        for row in [0, 10, 100, 200, 383] {
+            let offset = row * stride
+            XCTAssertEqual([base[offset], base[offset + 1], base[offset + 2], base[offset + 3]], [0, 0, 0, 0],
+                           "Padded column 0 row \(row) retained stale pixels")
+        }
+        // An interior pixel mapped inside source (640x360) must contain rendered image data.
+        let interiorOffset = 150 * stride + 144 * 4
+        XCTAssertGreaterThan(base[interiorOffset + 2], 200)
+        XCTAssertEqual(base[interiorOffset + 3], 255)
+    }
+
+    func testHistoryRemeasurementProtectionRequiresSupportedTorsoStep() throws {
+        func makeBody(rightShoulderY: Double, timestamp: Double, sourceTime: Double) throws -> RTMPoseDetector.Body {
+            var samples: [Joint: Sample] = [:]
+            for joint in Joint.allCases {
+                samples[joint] = Sample(x: 0.4, y: 0.5, confidence: 0.65)
+            }
+            samples[.leftShoulder] = Sample(x: 260.0 / 640.0, y: 205.0 / 360.0, confidence: 0.70)
+            samples[.leftHip] = Sample(x: 155.0 / 640.0, y: 225.0 / 360.0, confidence: 0.70)
+            samples[.rightShoulder] = Sample(x: 268.0 / 640.0, y: rightShoulderY / 360.0, confidence: 0.70)
+            samples[.rightHip] = Sample(x: 158.0 / 640.0, y: 230.0 / 360.0, confidence: 0.70)
+            let frame = Frame(width: 640, height: 360, timestamp: timestamp, samples: samples)
+            return try XCTUnwrap(RTMPoseDetector.Body(frame, sourceTime: sourceTime))
+        }
+
+        // Prior came from a history box (sourceTime < pose.timestamp) with torso diagonal ~115.7 px (45% limit ~52.1 px).
+        let historyPrior = try makeBody(rightShoulderY: 208.0, timestamp: 0.700, sourceTime: 0.633)
+        // Candidate shifts rightShoulder upward by 68 px (> 52.1 px limit) while still passing coarse near/score/length checks.
+        let shiftedCandidate = try makeBody(rightShoulderY: 140.0, timestamp: 0.733, sourceTime: 0.733)
+        XCTAssertFalse(RTMPoseDetector.shouldSkipHistory(historyPrior, matchedBy: shiftedCandidate, at: 0.733))
+
+        // Candidate with all torso joints within the 45% diagonal step limit may skip remeasurement.
+        let steadyCandidate = try makeBody(rightShoulderY: 215.0, timestamp: 0.733, sourceTime: 0.733)
+        XCTAssertTrue(RTMPoseDetector.shouldSkipHistory(historyPrior, matchedBy: steadyCandidate, at: 0.733))
+
+        // Fresh (non-history) prior or > 50 ms gap keeps the original skip criteria.
+        let freshPrior = try makeBody(rightShoulderY: 208.0, timestamp: 0.700, sourceTime: 0.700)
+        XCTAssertTrue(RTMPoseDetector.shouldSkipHistory(freshPrior, matchedBy: shiftedCandidate, at: 0.733))
+        let laterCandidate = try makeBody(rightShoulderY: 140.0, timestamp: 0.780, sourceTime: 0.780)
+        XCTAssertTrue(RTMPoseDetector.shouldSkipHistory(historyPrior, matchedBy: laterCandidate, at: 0.780))
+    }
 }
 #endif

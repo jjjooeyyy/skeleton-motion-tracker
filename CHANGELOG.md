@@ -2,6 +2,12 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- Cleared the reusable RTMPose-X crop input buffer before each render, required
+  a visible knee when multiple push-up candidates compete on motion range,
+  protected history-box remeasurement when a prior torso jumps beyond the 45%
+  step cap, and guarded cold-start/cross-gap quality history re-anchoring at
+  confidence >= 0.50 (`reanchor50`) without relaxing jump or speed thresholds.
+
 - Added optional RTMPose-X and YOLOX Core ML inference, preview tap continuity and multi-video replay.
 
 - Added optional exercise-aware subject acquisition and bilateral side continuity.

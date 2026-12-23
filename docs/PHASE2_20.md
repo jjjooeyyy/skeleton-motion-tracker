@@ -565,13 +565,13 @@ N4 共用 f972 主框右移重裁後左腕 x 由 419.38 變 476.46，f973 重裁
 #### 根因鏈（N1 f468–478 與 8 幀差集覆核）
 
 1. **可見下限僅為 `0.30`**：`Sources/SkeletonMotionTracker/PoseQuality.swift:247-253` 以 `interior.contains(sample)` 判定進入 `visible[joint]`，底層經 `Sources/SkeletonMotionTracker/Tracker.swift:83-85` 呼叫 `Sources/TrackerCore/TrackerCore.cpp:556-560` `st_sample_is_visible`，僅要求 `sample.confidence >= 0.30f` 及位於內框內。f471–473（`clear` `conf = 0.455 / 0.464 / 0.429`；`shared` `0.446 / 0.443 / 0.424`）全數進入 `visible[.leftWrist]`。
-2. **雙框融合未能糾偏**：`Sources/SkeletonMotionTracker/RTMPoseDetector.swift:204-213` `consensusPose` 要求 Vision 替代點同時滿足 `next.confidence > max(0.55, point.confidence + 0.02)` 及 `distance(point, next) < 0.20 * length`。N1 `clear` f471–473 的 Vision 框左腕均落於正確側 `x≈404.1–408.5`，惟信心僅 `0.434–0.444 < 0.55`（且距 YOLOX 軀幹假點 `x≈292.6–296.1` 超出 `0.20 * torso`），故保留 YOLOX 軀幹假點。
+2. **雙框融合未能糾偏**：`Sources/SkeletonMotionTracker/RTMPoseDetector.swift:213-222` `consensusPose` 要求 Vision 替代點同時滿足 `next.confidence > max(0.55, point.confidence + 0.02)` 及 `distance(point, next) < 0.20 * length`。N1 `clear` f471–473 的 Vision 框左腕均落於正確側 `x≈404.1–408.5`，惟信心僅 `0.434–0.444 < 0.55`（且距 YOLOX 軀幹假點 `x≈292.6–296.1` 超出 `0.20 * torso`），故保留 YOLOX 軀幹假點。
 3. **比例檢查被跳過**：`Sources/SkeletonMotionTracker/PoseQuality.swift:266-282` 的 `unusualProportion` 要求同側肩與髖均 `min(a.confidence, b.confidence) >= 0.7`。N1 f470–473 左髖信心僅 `0.66–0.68 < 0.70`（`shared` 左肩亦僅 `0.66`），整側比例檢查直接 `continue` 略過；且同幀 `leftElbow` 亦同步跳至軀幹附近（`x≈318–327, conf 0.46–0.54`），前臂／軀幹比 `0.44–0.52` 仍在合理範圍。
 4. **速度門檻跨拒用幀倍增**：`Sources/SkeletonMotionTracker/PoseQuality.swift:257-263` 在 `time - prior.time <= 0.15` 內檢查 `travel > 0.35`（`>126 px`）與 `travel > 0.05 && travel > 5 * (time - prior.time)`（`>18 px` 且 `>1,800 px/s`）。
    - f470 接納為錨點（`clear` `(402.3, 208.3), c=0.517`；`shared` `(408.1, 219.8), c=0.548`，`t=15.6667`）。
-   - f471（`dt = 33.3 ms`）跳至軀幹（`clear` `(296.1, 208.4), c=0.455`，位移 `106.17 px`；`shared` `(297.4, 229.3), c=0.446`，`111.13 px`），超出單幀速限 `60.0 px` 被判 `.excessiveSpeed`；`PoseQuality.swift:467-473` 保留 f470 錨點不推進 `prior.time`。
+   - f471（`dt = 33.3 ms`）跳至軀幹（`clear` `(296.1, 208.4), c=0.455`，位移 `106.17 px`；`shared` `(297.4, 229.3), c=0.446`，`111.13 px`），超出單幀速限 `60.0 px` 被判 `.excessiveSpeed`；`PoseQuality.swift:473-479` 保留 f470 錨點不推進 `prior.time`。
    - f472（距 f470 `dt = 66.7 ms`）仍停留同一軀幹假點（`clear` `(294.9, 223.1), c=0.464`，位移 `108.45 px`；`shared` `(300.9, 236.3), c=0.443`，`108.46 px`）。因 `dt` 倍增，速度門檻容許距離由 `60 px` 增至 `120 px`（`1,627 px/s <= 1,800 px/s`），且 `<= 126 px`，遂以 `flags.isEmpty` 通過門檻。
-5. **錨點寫入欠缺置信度不對稱保護**：`PoseQuality.swift` 其他歷史狀態均設有高置信度下限（`calibration` L279、`anchors` L289、`velocity` L322、`repair` L343、`gaps` L375 為 `>= 0.70`；`squatShoulder` L301、`patch` L348 為 `>= 0.45`），惟 `PoseQuality.swift:319, 369` 寫入 `history[joint] = observation` 無任何高於 `0.30` 的置信度或跨拒用空隙保護，導致 f472（`c=0.443–0.464`）覆寫 f470 錨點。隨後 `clear` f473 停留 `(292.6, 223.8), c=0.429`，距已中毒的 f472 錨點僅 `2.38 px`（`72 px/s`），再次刷新錨點時間至 `t=15.7667`，令 f474–477（`x≈420–424, conf 0.701 → 0.837 → 0.875 → 0.913`）相對 `(292.6, 223.8)` 位移達 `128.15–131.69 px > 126 px` 連續遭拒，直至 f478（`166.7 ms > 150 ms`）錨點過期才恢復。
+5. **錨點寫入欠缺置信度不對稱保護**：`PoseQuality.swift` 其他歷史狀態均設有高置信度下限（`calibration` L279、`anchors` L289、`velocity` L322、`repair` L343、`gaps` L375 為 `>= 0.70`；`squatShoulder` L301、`patch` L348 為 `>= 0.45`），惟原 `history[joint] = observation`（合入前 L380，現已於 `PoseQuality.swift:380-386` 加設 `reanchor50` 准入保護）無任何高於 `0.30` 的置信度或跨拒用空隙保護，導致 f472（`c=0.443–0.464`）覆寫 f470 錨點。隨後 `clear` f473 停留 `(292.6, 223.8), c=0.429`，距已中毒的 f472 錨點僅 `2.38 px`（`72 px/s`），再次刷新錨點時間至 `t=15.7667`，令 f474–477（`x≈420–424, conf 0.701 → 0.837 → 0.875 → 0.913`）相對 `(292.6, 223.8)` 位移達 `128.15–131.69 px > 126 px` 連續遭拒，直至 f478（`166.7 ms > 150 ms`）錨點過期才恢復。
 
 **其餘 8 幀差集與 N3 核查**：
 - **同類低置信錨點中毒**：`N1 f452`（`shared` f450 `c=0.407` 超速拒後 f451 `c=0.414` 跨空隙覆寫錨點；`clear` f449–451 全 `<0.43`）、`N2 f576`（`clear` f575 `c=0.475` 覆寫 f574 `c=0.534`），以及 P5 `N3 f633–644`（f636 `c=0.481` 跨空隙進駐錨點並由 f637–642 `c=0.401–0.492` 續期，致 f644 高置信回位點 `c=0.789` 遭 `.excessiveSpeed` 誤拒）。
@@ -620,3 +620,40 @@ N4 共用 f972 主框右移重裁後左腕 x 由 419.38 變 476.46，f973 重裁
 
 - **`conf50` 連續高速低置信邊界風險（已以合成邊界測試實證）**：於 `research/cache/220/anchor_audit/synth_fast_blur.txt` 構造 30 fps 平滑高速真實手腕（`3.0 H/s` = `0.10 H/幀`，遠低於 `5 H/s` 速限；f0、f5 `conf=0.80`，f1–f4 動態模糊 `conf=0.45`）。`conf50` 因 f1–f4 拒絕更新錨點，令錨點凍結於 f0，導致 f4（`133 ms <= 150 ms`，累計位移 `0.40 H > 0.35 H`）觸發 **假 `.jump` 誤拒**；`reanchor50` 因連續追蹤（`prior.time == previousTime`）照常推進錨點，**f0–f5 全數通過、零誤拒**。因此候選優先級應以 **`reanchor50` 優於純下限 `conf50`**。
 - **剩餘限制**：4 條獨立樣本無人工逐幀腕心真值，僅可驗證採用率、誤拒數、身份穩定性與共用／清空一致度；獨立樣本在 `[0.40, 0.50)` 區間樣本量僅 7 次（因清晰無遮擋真實手腕大多 `conf >= 0.60`），尚未涵蓋低光或極端動態模糊下長時間停留 `0.40–0.50` 的真實手腕；此外 `reanchor50` 仍無法覆蓋高置信遮擋跳點（`N4 f973/994`、`T4 f233`，其前點 `conf = 0.60–0.73`）。正式程式碼與設定暫不切換，待用戶確認方向及完成全套 SDK／CLI／真機驗收後再議。
+
+## 正式合入與全套驗收（e4509f5 後）
+
+**已將上述四項收斂改動合入正式 SDK，並完成 C++／Swift／CLI 全回歸及無簽署通用 iOS Release 編譯驗收。** 所有既有跳動（`0.35`）、速度（`5 * dt`）、過期（`0.15s`）、顯示可見下限（`0.30`）及髖點安全門檻維持不變，無使用運動預測或相鄰幀補點。
+
+### 正式合入改動
+
+1. **清空緩衝區（clear buffer）**（`Sources/SkeletonMotionTracker/RTMPoseDetector.swift:266-285, 330-331`）：新增 `RTMPoseDetector.clear(_:)` 與 `render(_:crop:to:context:colorSpace:)`，每次 RTMPose 裁切渲染前以 `memset` 清零整個 288×384 BGRA 緩衝區（`bytesPerRow * height`），消除跨幀／跨候選補邊像素殘留。
+2. **S1/S2 多人競爭膝點確認**（`Sources/SkeletonMotionTracker/ExerciseAcquisition.swift:109-115`）：掌上壓自動上鎖遇多人同時符合姿勢（`inPosition.count > 1`）時，要求動作幅度勝出者至少有一側膝點達 `confidence >= 0.38` 且於 `region` 內，否則等待下一幀；單人及點選路徑不變。
+3. **C1 歷史框重測保護**（`Sources/SkeletonMotionTracker/RTMPoseDetector.swift:164-171, 287-291, 366`）：新增 `Body.supportedStep(_:)` 與 `shouldSkipHistory(_:matchedBy:at:)`；當上一幀來自歷史框（`sourceTime != pose.timestamp`）且間隔 `<= 0.05s` 時，須四個肩髖點各自位移均不超過前幀軀幹包圍框對角線 `45%` 才可略過歷史框重測。
+4. **`reanchor50` 品質歷史錨點准入保護**（`Sources/SkeletonMotionTracker/PoseQuality.swift:380-386`）：連續單幀追蹤（`activePrior && prior.time == previousTime`）照常更新 `history[joint]`；僅於冷啟動／過期後（`!activePrior`）或跨拒用／缺幀空隙且位移超單幀速限（`prior.time != previousTime && distance(sample, prior.sample) > max(0.05, 5 * dt)`）時，要求 `sample.confidence >= 0.50` 才覆寫錨點。
+
+### 新增單元測試（5 項）
+
+- `Tests/TrackerTests/PoseQualityTests.swift`：`testContinuousFastMotionBlurAdvancesAnchorWithoutJumpRejection`（30 fps、`3.0 H/s`、f1–f4 `conf=0.45` 動態模糊邊界零 `.jump` 誤拒）、`testLowConfidenceCrossGapJumpDoesNotPoisonAnchor`（N1 f470–477 跨拒用空隙低置信假點不覆寫錨點、f474–477 零連鎖拒用）。
+- `Tests/TrackerTests/RTMPoseTests.swift`：`testRenderClearsPaddingPixelsAcrossCalls`（越界裁切補邊區零像素殘留）、`testHistoryRemeasurementProtectionRequiresSupportedTorsoStep`（C1 f22 歷史框重測保護與 50 ms／新偵測條件）。
+- `Tests/TrackerTests/PushUpDetectionTests.swift`：`testMultiPersonPushUpCompetitionRequiresVisibleKnee`（多人掌上壓競爭無可信膝點暫緩上鎖，單人姿勢路徑不變）。
+
+### 全套實測驗收結果
+
+- **C++ / CMake (`ctest`)**：`ctest --test-dir build --output-on-failure` 通過 **2/2**（`tracker-replay`、`tracker-synthetic`）。
+- **Swift SDK (`swift test`)**：`CLANG_MODULE_CACHE_PATH=/private/tmp/aitrainer-module-cache swift test --disable-sandbox --scratch-path /private/tmp/tracker-swift-tests` 通過 **77/77**（原 72 + 新增 5，0 失敗）。
+- **TrackerEval CLI Release 與單元測試**：Release 編譯成功（`/private/tmp/tracker-eval-build/release/tracker-eval`），CLI 單元測試通過 **13/13**；既有離線檢驗 `check_wrist_history.py`、`check_c1_replay.py` 及 `check_pose_buffers.py` 全部 `PASS`。
+- **P5 10 條原片（2,068 幀、69 組事件模式、19 宗完整事件，正式 Release `tracker-eval` + 正式 SDK `Natural --visibility`）**：
+  - 10/10 份偵測檔與隔離 `cfixed/full/clear` 逐位元一致（像素／髖點一致度通過）。
+  - 自動 **17/19**（原 14/14 全保留，新增 `C1, S2, T3`）、直接點選 **17/19**（原 11/11 全保留，新增 `C1, S2, T1–T4`）、預覽後點選 **17/19**（原 11/11 全保留，新增 `C1, S2, T1–T4`）；確認錯選 **0/0/0**，失鎖 **0/0/0**，難辨維持 **2/2/2**（`Z1, N3`）。
+  - N1 f474–477 三模式全數 `usable=true`（連鎖拒用已消除）；對歷史 P5 與同輪共用 `C`/`P` 級可用腕點退步皆為 **0**（僅保留 3 幀／4 幀遮擋 `H` 級差集）。
+- **4 條獨立無遮擋清晰手腕樣本（1,458 幀、2,908 腕次，正式 Release `tracker-eval` + 正式 SDK）**：
+  - `indep_jjb`：447/450 可用、894/894（100.00%）；`indep_okbs`：375/376 可用、740/750（98.67%，10 筆比例異常）；`indep_burpee`：362/362 可用、724/724（100.00%）；`indep_dsp`：270/270 可用、540/540（**100.00%**，0 筆 `outsideInterior` 頂部出界）。
+  - 四片合計：**0 失鎖、0 鎖切換、0 宗 `.jump`／`.excessiveSpeed` 誤拒**。
+- **無簽署通用 iOS Release 編譯**：`xcodebuild -scheme SkeletonMotionTracker -destination 'generic/platform=iOS' -configuration Release -derivedDataPath /private/tmp/tracker-ios-release CODE_SIGNING_ALLOWED=NO build` 結果 **`** BUILD SUCCEEDED **`**。
+
+### 剩餘限制
+
+- 尚未於實體 iPhone 進行真機執行與多試歷史框（C1）延遲量度。
+- 4 條獨立清晰樣本欠缺逐幀人工腕心真值，且 `[0.40, 0.50)` 低置信度區間樣本量僅 7 次。
+- `reanchor50` 僅針對低置信度錨點中毒，不覆蓋高置信度遮擋跳點（如 `N4 f973/994`、`T4 f233`）；P5 完整組仍有 `Z1`、`N3` 身份難辨。

@@ -330,4 +330,85 @@ final class PoseQualityTests: XCTestCase {
         XCTAssertEqual(quality.score, 0)
         XCTAssertTrue(quality.display.isEmpty)
     }
+
+    func testContinuousFastMotionBlurAdvancesAnchorWithoutJumpRejection() {
+        // 30 fps smooth fast wrist (3.0 H/s = 0.10 H/frame), matching synth_fast_blur.txt:
+        // f0/f5 conf=0.80, f1-f4 motion-blurred conf=0.45 -> continuous tracking must advance
+        // the history anchor so f4 (cumulative 0.40 H > 0.35 H from f0) is not falsely rejected.
+        var localTracker = SubjectTracker()
+        var localAnalyzer = PoseQualityAnalyzer()
+        let sequence: [(y: Double, conf: Float)] = [
+            (0.20, 0.80), (0.30, 0.45), (0.40, 0.45),
+            (0.50, 0.45), (0.60, 0.45), (0.70, 0.80),
+        ]
+        for (i, entry) in sequence.enumerated() {
+            let t = Double(i) / 30.0
+            let samples: [Joint: Sample] = [
+                .leftShoulder: .init(x: 0.45, y: 0.25, confidence: 0.90),
+                .leftElbow: .init(x: 0.42, y: 0.35, confidence: 0.90),
+                .leftWrist: .init(x: 0.40, y: entry.y, confidence: entry.conf),
+                .leftHip: .init(x: 0.46, y: 0.55, confidence: 0.90),
+                .leftKnee: .init(x: 0.46, y: 0.75, confidence: 0.90),
+                .leftAnkle: .init(x: 0.46, y: 0.90, confidence: 0.90),
+                .rightShoulder: .init(x: 0.55, y: 0.25, confidence: 0.90),
+                .rightElbow: .init(x: 0.58, y: 0.35, confidence: 0.90),
+                .rightWrist: .init(x: 0.60, y: 0.45, confidence: 0.90),
+                .rightHip: .init(x: 0.54, y: 0.55, confidence: 0.90),
+                .rightKnee: .init(x: 0.54, y: 0.75, confidence: 0.90),
+                .rightAnkle: .init(x: 0.54, y: 0.90, confidence: 0.90),
+            ]
+            let frame = Frame(width: 640, height: 360, timestamp: t, samples: samples)
+            let result = localTracker.track([frame], requiring: [.shoulder, .hip, .knee],
+                                            crop: full, interior: full, at: t)
+            let quality = localAnalyzer.update(result, interior: full)
+            XCTAssertTrue(quality.joints[.leftWrist]?.issues.isEmpty == true,
+                          "Frame \(i) should pass without jump/speed rejection: \(String(describing: quality.joints[.leftWrist]?.issues))")
+            XCTAssertGreaterThan(quality.joints[.leftWrist]?.score ?? 0, 0)
+            guard case .smoothed = quality.display[.leftWrist] else {
+                return XCTFail("Frame \(i) should keep smoothed display")
+            }
+        }
+    }
+
+    func testLowConfidenceCrossGapJumpDoesNotPoisonAnchor() {
+        // Reproduces N1 f470-477 (640x360, 30 fps):
+        // f470 valid anchor -> f471 excessive-speed torso false point ->
+        // f472-473 low-conf (0.429-0.464) false points across rejection gap ->
+        // f474-477 high-conf return must not suffer cascading .jump/.excessiveSpeed rejections.
+        var localTracker = SubjectTracker()
+        var localAnalyzer = PoseQualityAnalyzer()
+        let sequence: [(frame: Int, px: Double, py: Double, conf: Float, expectIssues: Set<PoseQuality.Issue>)] = [
+            (470, 402.3, 208.3, 0.517, []),
+            (471, 296.1, 208.4, 0.455, [.excessiveSpeed]),
+            (472, 294.9, 223.1, 0.464, []),
+            (473, 292.6, 223.8, 0.429, []),
+            (474, 423.6, 236.7, 0.701, []),
+            (475, 420.2, 235.8, 0.837, []),
+            (476, 421.2, 236.1, 0.875, []),
+            (477, 422.3, 240.0, 0.913, []),
+        ]
+        for (i, entry) in sequence.enumerated() {
+            let t = Double(i) / 30.0
+            let samples: [Joint: Sample] = [
+                .leftShoulder: .init(x: 0.50, y: 0.42, confidence: 0.68),
+                .leftHip: .init(x: 0.25, y: 0.48, confidence: 0.67),
+                .leftKnee: .init(x: 0.14, y: 0.62, confidence: 0.65),
+                .leftWrist: .init(x: entry.px / 640.0, y: entry.py / 360.0, confidence: entry.conf),
+                .rightShoulder: .init(x: 0.48, y: 0.46, confidence: 0.90),
+                .rightHip: .init(x: 0.24, y: 0.52, confidence: 0.90),
+                .rightKnee: .init(x: 0.13, y: 0.65, confidence: 0.90),
+            ]
+            let frame = Frame(width: 640, height: 360, timestamp: t, samples: samples)
+            let result = localTracker.track([frame], requiring: [.shoulder, .hip],
+                                            crop: full, interior: full, at: t)
+            let quality = localAnalyzer.update(result, interior: full)
+            XCTAssertEqual(quality.joints[.leftWrist]?.issues, entry.expectIssues,
+                           "Unexpected issues on N1 frame \(entry.frame)")
+            if entry.expectIssues.isEmpty {
+                guard case .smoothed = quality.display[.leftWrist] else {
+                    return XCTFail("Expected smoothed display on N1 frame \(entry.frame)")
+                }
+            }
+        }
+    }
 }

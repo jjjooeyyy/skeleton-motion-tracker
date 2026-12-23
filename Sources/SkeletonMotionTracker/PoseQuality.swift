@@ -377,7 +377,13 @@ public struct PoseQualityAnalyzer: Sendable {
                         }
                     }
                 }
-                history[joint] = observation
+                let activePrior = prior.flatMap { time - $0.time <= 0.15 ? $0 : nil }
+                let steppedAcrossGap = activePrior.map {
+                    $0.time != previousTime && distance(sample, $0.sample) > max(0.05, 5 * dt)
+                } ?? false
+                if (activePrior != nil && !steppedAcrossGap) || sample.confidence >= 0.50 {
+                    history[joint] = observation
+                }
             } else if flags == [.missing], let prior {
                 // Absolute age since the last observation. Never chain predictions.
                 let age = time - prior.time

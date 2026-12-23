@@ -106,6 +106,13 @@ struct ExerciseAcquisition: Sendable {
         let ranked = eligible.filter { $0.range > 0 }.sorted { $0.range > $1.range }
         guard let first = ranked.first, first.range >= 0.50,
               first.range - (ranked.dropFirst().first?.range ?? 0) >= 0.25 else { return nil }
+        if exercise == .pushUp, inPosition.count > 1 {
+            let winner = frames[first.index]
+            guard [Joint.leftKnee, .rightKnee].contains(where: {
+                guard let knee = winner[$0] else { return false }
+                return knee.confidence >= 0.38 && region.contains(knee)
+            }) else { return nil }
+        }
         return first.index
     }
 
