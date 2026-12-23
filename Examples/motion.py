@@ -14,7 +14,7 @@ import server
 
 SPORTS = {
     'PushUp': ('掌上壓', 'pushUp', 'normalized/pushup-kettlebell-crush-grip.mp4'),
-    'Squat': ('深蹲', 'squat', 'normalized/squat-barbell-back.mp4'),
+    'Squat': ('深蹲', 'squat', 'normalized/overhead-kb-squat.mp4'),
     'BicepCurl': ('彎舉', 'bicepCurl', 'clips/bicep-curl-cdc-excerpt-36s-46s.mp4'),
 }
 COLORS = ('#00756e', '#b64316')

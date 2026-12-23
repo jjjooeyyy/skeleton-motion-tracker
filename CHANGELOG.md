@@ -3,6 +3,8 @@
 ## 0.1.0 candidate (unreleased)
 
 - Added standalone push-up, squat and curl demos with cached skeleton-only SVG reports.
+- Switched the squat demo to a standing overhead-kettlebell-squat clip whose right
+  ankle stays visible throughout, so the knee-angle curve shows a real 72–180° range.
 - Added Tools/TrackerWeb for loopback-only clip analysis and synchronized joint playback using TrackerEval.
 
 - Cleared the reusable RTMPose-X crop input buffer before each render, required
