@@ -2,6 +2,8 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- Added Tools/TrackerWeb for loopback-only clip analysis and synchronized joint playback using TrackerEval.
+
 - Cleared the reusable RTMPose-X crop input buffer before each render, required
   a visible knee when multiple push-up candidates compete on motion range,
   protected history-box remeasurement when a prior torso jumps beyond the 45%

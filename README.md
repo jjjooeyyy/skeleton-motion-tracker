@@ -283,3 +283,24 @@ A locked subject that still passes the movement cap and the scale window keeps t
 
 The identity proxy uses the torso only when its previous diagonal is at least 4% of the image height. A smaller shoulder pair is not the body box. Otherwise the proxy uses the shared body landmarks. The joint stream writes the pose stored by the lock, so a label swap that passed the caps is not counted as a jump.
 
+
+### 動作回放室（macOS 13 或以上）
+
+需要 Swift 5.9 或以上、Python 3.9 或以上。喺 repo 根目錄執行
+`sh Tools/TrackerWeb/start.sh`，等編譯完成後開 [本機網頁](http://127.0.0.1:8765/)。
+請用數字地址。終端機按 Ctrl-C 停止，再執行同一指令重啟。Codync 管理嘅服務可先喺服務列表停止。
+
+揀本機 MP4 或 MOV（建議 H.264，最多 512 MiB），設定開始同結束秒數，
+揀掌上壓、深蹲或彎舉，再按「分析所選片段」。瀏覽器將整個檔案交畀本機服務。
+每次只處理一個請求，片段上限 60 秒、3,600 幀，分析限時 180 秒。
+影片須支援瀏覽器同 AVFoundation 解碼，檔頭須有 ftyp。
+建置同暫存放喺 research/cache/web。請求結束會清理 job-* 目錄，
+強制結束程序可能留下暫存。只用可信任嘅本機影片。
+
+按播放重看片段，拖動時間軸查看其他位置。曲線顯示左右手肘（深蹲用膝頭）
+嘅二維夾角。空白代表未知。鎖定幀數只反映追蹤狀態，無法證明動作正確。
+
+其他本機頁面可共用同源 POST /analyze。以 application/octet-stream 傳送影片，
+X-Exercise 用 pushUp、squat 或 bicepCurl，X-Start 同 X-End 用原片秒數。
+成功回傳 TrackerEval --stream 嘅 records JSON 陣列，now 保留原片時間。
+只顯示 visible 關節，suspectBends 標記嘅關節角度當未知。
