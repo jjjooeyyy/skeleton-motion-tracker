@@ -257,6 +257,7 @@ enum Measurer {
                 previous = (index, mask, frame, lockId)
             }
 
+            var suspect = decision.suspectBends
             var joints: [StreamJoint] = []
             if index >= 0 {
                 let tracked = trackedFrame(lock.previous)
@@ -266,11 +267,16 @@ enum Measurer {
                                               y: joint.y, confidence: Double(joint.confidence),
                                               visible: st_sample_is_visible(sample, regions.interior)))
                 }
+                if options.exercise == .pushUp {
+                    for elbow in [1, 7] where overlappingEndpoints(joints, elbow, tracked.width, tracked.height) {
+                        suspect |= 1 << elbow
+                    }
+                }
             }
             records.append(StreamRecord(
                 tick: tickIndex, now: tick.now, selectedIndex: index >= 0 ? index : nil,
                 reason: reason, complete: decision.complete,
-                suspectBends: (0..<Fixture.jointCount).filter { decision.suspectBends & (1 << $0) != 0 }.map(jointName),
+                suspectBends: (0..<Fixture.jointCount).filter { suspect & (1 << $0) != 0 }.map(jointName),
                 swapped: decision.swapped,
                 lock: open?.id, usable: usable,
                 width: tick.frames.first?.width ?? tick.viewportWidth,
@@ -344,6 +350,20 @@ enum Measurer {
         let stream = StreamDocument(fixture: fixture, groundTruth: metrics.groundTruth,
                                     jointIds: jointIds, records: records)
         return (metrics, stream)
+    }
+
+    // A misdetected push-up can put the shoulder and wrist on the same object
+    // while both projected arm segments still have plausible lengths. Flag only
+    // the angle. Curls can legitimately bring the wrist close to the shoulder.
+    private static func overlappingEndpoints(_ joints: [StreamJoint], _ elbow: Int,
+                                             _ width: Double, _ height: Double) -> Bool {
+        guard let a = joints.first(where: { $0.id == elbow - 1 && $0.visible }),
+              let b = joints.first(where: { $0.id == elbow && $0.visible }),
+              let c = joints.first(where: { $0.id == elbow + 1 && $0.visible }) else { return false }
+        func distance(_ p: StreamJoint, _ q: StreamJoint) -> Double {
+            hypot((p.x - q.x) * width, (p.y - q.y) * height)
+        }
+        return distance(a, c) <= 0.15 * min(distance(a, b), distance(b, c))
     }
 
     // The replay CLI derives the visible crop from the viewport and the first frame.

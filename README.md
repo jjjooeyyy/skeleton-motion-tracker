@@ -304,5 +304,8 @@ The identity proxy uses the torso only when its previous diagonal is at least 4%
 X-Exercise 用 pushUp、squat 或 bicepCurl，X-Start 同 X-End 用原片秒數。
 成功回傳 TrackerEval --stream 嘅 records JSON 陣列，now 保留原片時間。
 只顯示 visible 關節，suspectBends 標記嘅關節角度當未知。
+TrackerEval 嘅掌上壓輸出會額外檢查左右手臂。當同側肩、肘、腕都可見，
+而肩腕像素距離唔超過較短一段手臂投影長度嘅 15%，就標記該側手肘。
+呢個檢查保留原始關節同人物鎖。透視重疊亦可能令真實動作顯示未知。
 
 [獨立運動 Demo 同純骨架結果預覽](Examples/README.md)涵蓋掌上壓、深蹲同彎舉。
