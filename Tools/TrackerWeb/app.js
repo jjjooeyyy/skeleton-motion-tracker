@@ -51,8 +51,7 @@ function graph(t) {
   ctx.fillRect(x(t),0,3,150)
 }
 
-function draw() {
-  const t = video.currentTime
+function draw(t = video.currentTime) {
   $('seek').value = t
   $('clock').textContent = t.toFixed(2)+' / '+(ready ? video.duration.toFixed(2) : '0.00')+' 秒'
   graph(t)
@@ -152,7 +151,7 @@ $('seek').oninput = () => {
   replay = false
   video.currentTime = +$('seek').value
 }
-$('bones').onchange = video.onseeked = draw
+$('bones').onchange = video.onseeked = () => draw()
 $('play').onclick = () => {
   if (!video.paused) return video.pause()
   replay = rows.length > 0
@@ -160,16 +159,29 @@ $('play').onclick = () => {
     video.currentTime = +$('start').value
   video.play().catch(() => statusLine.textContent = '未能播放，請重試。')
 }
-video.onpause = () => { $('play').textContent = '▶ 播放'; draw() }
+let frameRequest
+video.onpause = () => {
+  if (frameRequest != null) video.cancelVideoFrameCallback(frameRequest)
+  frameRequest = null
+  $('play').textContent = '▶ 播放'
+  draw()
+}
 video.onplay = () => {
   $('play').textContent = 'Ⅱ 暫停'
+  // The playback clock can lag the frame submitted to the compositor.
+  function present(_, frame) {
+    if (video.paused) return
+    if (!video.seeking) draw(frame.mediaTime)
+    frameRequest = video.requestVideoFrameCallback(present)
+  }
+  if (video.requestVideoFrameCallback) frameRequest = video.requestVideoFrameCallback(present)
   function tick() {
     if (video.paused) return
     if (replay && video.currentTime >= +$('end').value) {
       video.pause()
       video.currentTime = +$('end').value
     }
-    draw()
+    if (!video.requestVideoFrameCallback) draw()
     requestAnimationFrame(tick)
   }
   tick()
