@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-HK">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>深蹲動作實驗室 · 動作回放室</title>
+<link rel="stylesheet" href="/demo.css">
+<header><a href="/">← 動作回放室</a><span>純骨架回放 · 本機運行</span></header>
+<main>
+<h1>深蹲動作實驗室</h1>
+<p>拖動兩邊膝頭嘅光圈，試吓角度點變。移動時間軸會還原追蹤數據。</p>
+<section>
+  <div id="scene">
+    <svg viewBox="320 0 640 700" aria-label="深蹲骨架，虛線代表原本位置">
+      <path d="M406 653H874" stroke="#496282" stroke-dasharray="5 6"/>
+      <g id="pose"></g>
+      <circle id="right" class="handle" r="39" tabindex="0" aria-label="右膝，用方向鍵移動"/>
+      <circle id="left" class="handle" r="39" tabindex="0" aria-label="左膝，用方向鍵移動"/>
+    </svg>
+    <div id="mode" role="status">載入中…</div>
+    <div class="reading r">右膝<output id="r"></output><small id="rRef"></small></div>
+    <div class="reading l">左膝<output id="l"></output><small id="lRef"></small></div>
+  </div>
+  <div class="panel">
+    <div class="bar">
+      <button id="play" disabled>▶ 播放</button>
+      <output id="time"></output>
+      <label><input type="checkbox" id="trail" checked> 軌跡</label>
+      <button id="reset">重設</button>
+    </div>
+    <svg id="chart" viewBox="0 0 896 80" preserveAspectRatio="none" aria-label="原始左右膝角度曲線"></svg>
+    <input id="seek" type="range" min="0" max="224" value="0" aria-label="深蹲回放時間" disabled>
+  </div>
+</section>
+<p>過頭壺鈴深蹲 · 25 幀／秒。角度按平面影像估算。模擬只改畫面，唔會改原始紀錄。</p>
+</main>
+<script src="/demo.js"></script>
+</html>

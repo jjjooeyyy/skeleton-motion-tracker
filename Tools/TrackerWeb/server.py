@@ -11,7 +11,9 @@ CACHE = HERE.parents[1] / "research/cache/web"
 HOST = "127.0.0.1:8765"
 SLOT = threading.Lock()
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-         "/style.css": ("style.css", "text/css")}
+         "/style.css": ("style.css", "text/css"), "/demo": ("demo.html", "text/html"),
+         "/demo.js": ("demo.js", "text/javascript"), "/demo.css": ("demo.css", "text/css"),
+         "/squat.json": ("squat.json", "application/json")}
 
 
 def analyze(folder, exercise, start, end):
