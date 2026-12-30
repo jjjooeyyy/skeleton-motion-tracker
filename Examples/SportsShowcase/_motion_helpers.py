@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import sys
 from pathlib import Path
@@ -11,10 +12,12 @@ PYTHON_BINDING_DIR = REPO_ROOT / "bindings" / "python"
 
 
 def ensure_binding_importable() -> None:
-    """Allow running showcase scripts directly from a repo checkout."""
+    """Fallback to repo bindings/python only when the package is not already installed."""
+    if importlib.util.find_spec("skeleton_motion_tracker") is not None:
+        return
     binding_str = str(PYTHON_BINDING_DIR)
     if binding_str not in sys.path:
-        sys.path.insert(0, binding_str)
+        sys.path.append(binding_str)
 
 
 def lerp(a: float, b: float, u: float) -> float:

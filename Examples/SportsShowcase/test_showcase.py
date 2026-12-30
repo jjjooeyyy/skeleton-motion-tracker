@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import math
@@ -16,9 +17,10 @@ SHOWCASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SHOWCASE_DIR.parents[1]
 BINDING_DIR = REPO_ROOT / "bindings" / "python"
 
-for p in (str(BINDING_DIR), str(SHOWCASE_DIR)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+if str(SHOWCASE_DIR) not in sys.path:
+    sys.path.insert(0, str(SHOWCASE_DIR))
+if importlib.util.find_spec("skeleton_motion_tracker") is None and str(BINDING_DIR) not in sys.path:
+    sys.path.append(str(BINDING_DIR))
 
 from barbell_deadlift import analyze_barbell_deadlift  # noqa: E402
 from basketball_jump_shot import analyze_basketball_jump_shot  # noqa: E402
