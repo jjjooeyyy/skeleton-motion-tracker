@@ -147,8 +147,8 @@ function setup(data, rate) {
 }
 
 const clips = [
-  ['/squat.json',25], ['/second.json',30],
-  ...syntheticPoses().map(data=>[data,30]), ['/third.json',30000/1001]
+  ['/squat.json',25], ['/second.json',30], [syntheticPoses()[0],30],
+  ['/fourth.json',30000/1001], ['/fifth.json',30], ['/third.json',30000/1001]
 ]
 async function loadClip(index) {
   pause()

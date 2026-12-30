@@ -55,23 +55,30 @@ async function run(browser, mobile) {
   await page.click('#reset')
   assert.equal(await angle(),elbow)
   if (process.env.CAPTURE) await page.screenshot({path:'research/cache/web/elbow-'+width+'.png',fullPage:true})
-  for (const [name,label] of [['二頭肌彎舉','右肘'],['弓步蹲','右膝'],['肩推','右肘'],['開合跳','右肩']]) {
+  for (const [name,side,label,origin] of [
+    ['二頭肌彎舉','r','右肘','合成骨架'],
+    ['弓步蹲','l','左膝','實片追蹤'],
+    ['肩推','r','右肘','實片追蹤'],
+    ['開合跳','r','右肩','實片追蹤']
+  ]) {
+    const handle = side==='l' ? '#left' : '#right'
     await page.click('#next')
     await page.waitForSelector('#play:enabled')
     assert.equal(await page.textContent('#activity'),'自動辨識 · '+name)
-    assert.equal(await page.textContent('#rLabel'),label)
-    assert.equal(await page.textContent('#mode'),label==='右肩'?'實片追蹤':'合成骨架')
-    assert.equal(await page.textContent('#rRef'),'')
+    assert.equal(await page.textContent('#'+side+'Label'),label)
+    if (name==='弓步蹲') assert.equal(await page.textContent('#r'),'未知')
+    assert.equal(await page.textContent('#mode'),origin)
+    assert.equal(await page.textContent('#'+side+'Ref'),'')
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
-    const before = await angle()
+    const before = await page.textContent('#'+side)
     assert.match(before,/^\d+°$/)
     if (process.env.CAPTURE) await page.screenshot({path:'research/cache/web/'+name+width+'.png',fullPage:true})
-    await page.press('#right','ArrowRight')
+    await page.press(handle,'ArrowRight')
     assert.match(await page.textContent('#mode'),/模擬/)
-    assert.match(await page.textContent('#rRef'),/原本/)
+    assert.match(await page.textContent('#'+side+'Ref'),/原本/)
     assert.equal(await page.textContent('#activity'),'自動辨識 · '+name)
     await page.click('#reset')
-    assert.equal(await angle(),before)
+    assert.equal(await page.textContent('#'+side),before)
     await page.press('#seek','Home')
     await page.click('#play')
     await page.waitForFunction(()=>Number(document.querySelector('#seek').value)>4)
