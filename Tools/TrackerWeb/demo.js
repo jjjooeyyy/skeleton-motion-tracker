@@ -5,7 +5,7 @@ const sides = [
   {key:'r', base:6, color:'#ffa975', handle:$('right')},
   {key:'l', base:0, color:'#72f0da', handle:$('left')}
 ]
-let initial, fps, active, source
+let initial, fps, active, source, suspectMap = {}
 let frames, frame, animation = 0, drag
 const edits = new Map()
 
@@ -29,24 +29,30 @@ function draw() {
   // Head is a schematic icon anchored to the shoulders, not a face detection.
   parts.push(dot([neck[0]-48*ux,neck[1]-48*uy],30,'#c1d7e9','#314c65'))
   parts.push(line([points[0],points[6]],'#afc6dc',8),line([points[3],points[9]],'#afc6dc',8))
+  const frameSuspect = suspectMap[frame] || []
   for (const {key,base,joint:i,color,handle,enabled} of active) {
 
     if ($('trail').checked) {
       for (const joint of new Set([...indices(i),base+2])) {
-        parts.push(line(frames.slice(0,frame+1).map(f => f[joint]),color,5,'opacity=".32"'))
+        const trail = frames.slice(0,frame+1).map(f => f[joint]).filter(Boolean)
+        if (trail.length > 1) parts.push(line(trail,color,5,'opacity=".32"'))
       }
     }
-    if (edits.has(i)) parts.push(line(indices(i).map(j=>raw[j]),'white',4,'stroke-dasharray="9 10"'))
-    parts.push(line([2,1,0,3,4,5].map(j => points[base+j]),color,10))
-    for (const p of points.slice(base,base+6)) parts.push(dot(p,9,color))
-    if (!enabled) continue
+    if (edits.has(i)) parts.push(line(indices(i).map(j=>raw[j]).filter(Boolean),'white',4,'stroke-dasharray="9 10"'))
+    const limb = [2,1,0,3,4,5].map(j => points[base+j]).filter(Boolean)
+    if (limb.length > 1) parts.push(line(limb,color,10))
+    for (const p of points.slice(base,base+6)) if (p) parts.push(dot(p,9,color))
+    if (!enabled || !points[i]) continue
     const [x,y] = points[i]
     handle.setAttribute('cx',x)
     handle.setAttribute('cy',y)
     parts.push(dot(points[i],26,color,color+'33'),dot(points[i],10,color,'white'))
-    const degrees = jointAngle(points,i)
+    const isSuspect = frameSuspect.includes(i)
+    const degrees = !edits.has(i) && isSuspect ? null : jointAngle(points,i)
     $(key).textContent = degrees == null ? '未知' : degrees+'°'
-    $(key+'Ref').textContent = edits.has(i) ? '原本 '+jointAngle(raw,i)+'°' : ''
+    $(key+'Ref').textContent = edits.has(i)
+      ? '原本 '+(isSuspect ? '未知' : jointAngle(raw,i)+'°')
+      : (isSuspect ? '可疑重疊' : '')
   }
   $('pose').innerHTML = parts.join('')
   $('mode').textContent = edits.size ? source+' · 模擬' : source
@@ -75,9 +81,28 @@ function move(i,x,y) {
   draw()
 }
 
-function setup(data, rate) {
+function chartSegments(joint) {
+  const segments = []
+  let segment = []
+  frames.forEach((f, j) => {
+    const blocked = (suspectMap[j] || []).includes(joint)
+    const angle = blocked ? null : jointAngle(f, joint)
+    if (angle == null) {
+      if (segment.length > 1) segments.push(segment)
+      segment = []
+    } else {
+      segment.push([896*j/(frames.length-1), 4+(180-angle)*.4])
+    }
+  })
+  if (segment.length > 1) segments.push(segment)
+  return segments
+}
+
+function setup(payload, rate) {
   fps = rate
-  const result = identify(data.map((points,i) => ({points,time:i/fps,lock:1})))
+  const data = Array.isArray(payload) ? payload : payload.frames
+  suspectMap = Array.isArray(payload) ? {} : (payload.suspect || {})
+  const result = identify(data.map((points,i) => ({points,time:i/fps,lock:1,suspect:suspectMap[i]||[]})))
   if (result.kind === 'unknown') {
     $('activity').textContent = '未能辨識'
     return
@@ -85,17 +110,17 @@ function setup(data, rate) {
   const [name,metric,part] = activities[result.kind]
   $('activity').textContent = '自動辨識 · '+name
   // Fit the full clip with a uniform scale only after classification.
-  const points = data.flat()
+  const points = data.flat().filter(Boolean)
   const xs = points.map(p=>p[0]), ys = points.map(p=>p[1])
   const cx = (Math.min(...xs)+Math.max(...xs))/2
   const bottom = Math.max(...ys)
   const scale = Math.min(462/(Math.max(...xs)-Math.min(...xs)),535/(bottom-Math.min(...ys)))
-  frames = data.map(f=>f.map(([x,y])=>[640+(x-cx)*scale,625+(y-bottom)*scale]))
+  frames = data.map(f=>f.map(p=>p?[640+(p[0]-cx)*scale,625+(p[1]-bottom)*scale]:null))
   initial = frame = Math.floor(frames.length*.6)
   $('seek').max = frames.length-1
   active = sides.map(side=>({...side,joint:side.base+metric,enabled:result.sides.has(side.base)}))
-  $('chart').innerHTML = active.filter(s=>s.enabled).map(({joint,color}) =>
-    line(frames.map((f,j) => [896*j/(frames.length-1),4+(180-jointAngle(f,joint))*.4]),color,3)
+  $('chart').innerHTML = active.filter(s=>s.enabled).flatMap(({joint,color}) =>
+    chartSegments(joint).map(seg => line(seg,color,3))
   ).join('')+'<rect id="cursor" width="2" height="80" fill="white"/>'
   for (const {handle,joint,key,enabled} of active) {
     const label = (key==='r'?'右':'左')+part
@@ -147,13 +172,32 @@ function setup(data, rate) {
 }
 
 const clips = [
-  ['/squat.json',25], ['/second.json',30], [syntheticPoses()[0],30],
-  ['/fourth.json',30000/1001], ['/fifth.json',30], ['/third.json',30000/1001]
+  ['./squat.json',25], ['./second.json',30], ['./sixth.json',30000/1001],
+  ['./fourth.json',30000/1001], ['./fifth.json',30], ['./third.json',30000/1001]
 ]
+function renderPicker(activeIndex) {
+  const picker = $('clips')
+  if (!picker) return
+  if (!picker.childElementCount) {
+    clips.forEach((_, i) => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.textContent = '樣本 ' + (i + 1)
+      btn.onclick = () => loadClip(i)
+      picker.appendChild(btn)
+    })
+  }
+  Array.from(picker.children).forEach((btn, i) => {
+    btn.classList.toggle('current', i === activeIndex)
+    btn.setAttribute('aria-pressed', i === activeIndex ? 'true' : 'false')
+  })
+}
 async function loadClip(index) {
   pause()
   edits.clear()
   drag = null
+  suspectMap = {}
+  renderPicker(index)
   $('activity').textContent = '辨識中…'
   $('mode').textContent = ''
   $('pose').replaceChildren()

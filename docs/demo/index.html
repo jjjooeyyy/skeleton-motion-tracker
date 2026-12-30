@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-HK">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skeleton Motion Tracker · Interactive Demo</title>
+<link rel="stylesheet" href="./demo.css">
+<header>
+  <a href="https://github.com/jjjooeyyy/skeleton-motion-tracker">← Skeleton Motion Tracker</a>
+  <span>Static Interactive Demo · Zero Backend</span>
+</header>
+<main>
+  <div class="bar">
+    <h1 id="activity">辨識中…</h1>
+    <button id="next" disabled>下一段 →</button>
+  </div>
+  <p>6 real-clip skeleton replays auto-detected with zero manual exercise selection. Drag the glowing joint handle (or use Tab + arrow keys) to simulate angle changes against the dashed original pose. Scrub the timeline to inspect honest <code>未知</code> occlusion/overlap gaps.</p>
+  <div class="badges" aria-label="Demo highlights">
+    <span>6/6 Real-Clip Skeletons</span>
+    <span>Auto Activity Detection</span>
+    <span>Honest Occlusion / Suspect-Bend Gaps</span>
+    <span>100% Static · No Video Upload</span>
+  </div>
+  <div id="clips" role="group" aria-label="選擇純骨架樣本（載入後自動辨識）"></div>
+  <section>
+    <div id="scene">
+      <svg viewBox="320 0 640 700" aria-label="動作骨架，虛線代表原本位置">
+        <path d="M406 653H874" stroke="#496282" stroke-dasharray="5 6"/>
+        <g id="pose"></g>
+        <circle id="right" class="handle" r="39" tabindex="0" aria-label="右膝，用方向鍵移動"/>
+        <circle id="left" class="handle" r="39" tabindex="0" aria-label="左膝，用方向鍵移動"/>
+      </svg>
+      <div id="mode" role="status">載入中…</div>
+      <div class="reading r"><span id="rLabel"></span><output id="r"></output><small id="rRef"></small></div>
+      <div class="reading l"><span id="lLabel"></span><output id="l"></output><small id="lRef"></small></div>
+    </div>
+    <div class="panel">
+      <div class="bar">
+        <button id="play" disabled>▶ 播放</button>
+        <output id="time"></output>
+        <label><input type="checkbox" id="trail" checked> 軌跡</label>
+        <button id="reset">重設</button>
+      </div>
+      <svg id="chart" viewBox="0 0 896 80" preserveAspectRatio="none" aria-label="原始關節角度曲線"></svg>
+      <input id="seek" type="range" min="0" max="224" value="0" aria-label="動作回放時間" disabled>
+    </div>
+  </section>
+  <footer>
+    <p>只顯示證據足夠嘅關節角度；遮擋或透視重疊幀（<code>suspectBends</code>）誠實標示為「未知」並喺角度曲線留白。模擬只改畫面，唔會改原始追蹤數據。</p>
+    <p>Powered by <a href="https://github.com/jjjooeyyy/skeleton-motion-tracker">Skeleton Motion Tracker</a> (MIT License). All 6 samples contain 2D skeleton coordinates only (no video files shipped).</p>
+  </footer>
+</main>
+<script src="./activity.js"></script><script src="./demo.js"></script>
+</html>

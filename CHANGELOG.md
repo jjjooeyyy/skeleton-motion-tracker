@@ -2,6 +2,7 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- Upgraded `/demo` to 6/6 real-clip skeletons by replacing synthetic bicep curls with CDC public-domain real-clip tracking (`Tools/TrackerWeb/sixth.json`, 140 frames, preserving 7 `suspectBends` overlap frames as unknown with chart gaps), exported a zero-backend static bundle at `docs/demo/` (`Tools/TrackerWeb/export-demo.sh`) ready for GitHub Pages, and restructured `README.md` for external adopters. Tracker core, `activity.js` thresholds and the 15% overlap threshold are unchanged.
 - TrackerWeb automatically recognizes squats, push-ups, jumping jacks, curls, lunges and shoulder presses (all six verified on real clips, including DVIDS public-domain lunge and shoulder-press samples; real-clip skeletons for lunges and shoulder presses added to `/demo` and `activity-test.cjs`). Front-view bilateral curls can use continuous wrist travel with reliable elbow angles at both ends. Insufficient or conflicting evidence returns unknown. Tracker core and the 15% overlap threshold are unchanged.
 - Added a local interactive squat replay at `/demo` with draggable knees, simulated angles and tracked motion trails.
 - Added standalone push-up, squat and curl demos with cached skeleton-only SVG reports.

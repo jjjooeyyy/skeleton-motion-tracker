@@ -16,7 +16,7 @@ FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/activity.js": ("activity.js", "text/javascript"), "/second.json": ("second.json", "application/json"),
          "/poses.js": ("poses.js", "text/javascript"), "/third.json": ("third.json", "application/json"),
          "/fourth.json": ("fourth.json", "application/json"), "/fifth.json": ("fifth.json", "application/json"),
-         "/squat.json": ("squat.json", "application/json")}
+         "/sixth.json": ("sixth.json", "application/json"), "/squat.json": ("squat.json", "application/json")}
 
 
 def analyze(folder, exercise, start, end):

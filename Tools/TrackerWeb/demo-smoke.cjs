@@ -56,7 +56,7 @@ async function run(browser, mobile) {
   assert.equal(await angle(),elbow)
   if (process.env.CAPTURE) await page.screenshot({path:'research/cache/web/elbow-'+width+'.png',fullPage:true})
   for (const [name,side,label,origin] of [
-    ['二頭肌彎舉','r','右肘','合成骨架'],
+    ['二頭肌彎舉','r','右肘','實片追蹤'],
     ['弓步蹲','l','左膝','實片追蹤'],
     ['肩推','r','右肘','實片追蹤'],
     ['開合跳','r','右肩','實片追蹤']
