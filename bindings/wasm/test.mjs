@@ -7,8 +7,10 @@ import {
   ActivityKind,
   ActivitySide,
   Joint,
+  KinematicsJoint,
   Landmark,
   RepPhase,
+  SymmetryPair,
   TrackingState,
   loadTrackerCore,
 } from "./index.mjs";
@@ -64,6 +66,7 @@ const {
   SubjectTracker,
   ActivityDetector,
   RepCounter,
+  KinematicsAnalyzer,
   classifyActivity,
   validateRepRule,
   repRuleForActivity,
@@ -287,6 +290,109 @@ for (const [filename, fps, expectedKind, expectedReps] of cases) {
   };
   assert.equal(validateRepRule(invalidRule), false);
   assert.throws(() => RepCounter.fromRule(invalidRule), RangeError);
+}
+
+// 6. Sport-agnostic KinematicsAnalyzer (angular velocity, suspectBends safety, jump physics, real clips).
+{
+  function makeStanding(ts, { liftPx = 0, shiftX = 0, lElbow = 160, rElbow = 160, lKnee = 175, rKnee = 175 } = {}) {
+    const lSh = [460 + shiftX, 200 - liftPx];
+    const rSh = [540 + shiftX, 200 - liftPx];
+    const lHip = [470 + shiftX, 400 - liftPx];
+    const rHip = [530 + shiftX, 400 - liftPx];
+    const lEl = [lSh[0], lSh[1] + 100];
+    const rEl = [rSh[0], rSh[1] + 100];
+    const lRad = (lElbow * Math.PI) / 180;
+    const rRad = (rElbow * Math.PI) / 180;
+    const lWr = [lEl[0] - 100 * Math.sin(lRad), lEl[1] - 100 * Math.cos(lRad)];
+    const rWr = [rEl[0] + 100 * Math.sin(rRad), rEl[1] - 100 * Math.cos(rRad)];
+    const lKn = [lHip[0], lHip[1] + 120];
+    const rKn = [rHip[0], rHip[1] + 120];
+    const lKRad = (lKnee * Math.PI) / 180;
+    const rKRad = (rKnee * Math.PI) / 180;
+    const lAn = [lKn[0] - 120 * Math.sin(lKRad), lKn[1] - 120 * Math.cos(lKRad)];
+    const rAn = [rKn[0] + 120 * Math.sin(rKRad), rKn[1] - 120 * Math.cos(rKRad)];
+    const s = ([x, y]) => ({ x, y, confidence: 0.95 });
+    return {
+      width: 1,
+      height: 1,
+      timestamp: ts,
+      joints: {
+        [Joint.LEFT_SHOULDER]: s(lSh),
+        [Joint.LEFT_ELBOW]: s(lEl),
+        [Joint.LEFT_WRIST]: s(lWr),
+        [Joint.LEFT_HIP]: s(lHip),
+        [Joint.LEFT_KNEE]: s(lKn),
+        [Joint.LEFT_ANKLE]: s(lAn),
+        [Joint.RIGHT_SHOULDER]: s(rSh),
+        [Joint.RIGHT_ELBOW]: s(rEl),
+        [Joint.RIGHT_WRIST]: s(rWr),
+        [Joint.RIGHT_HIP]: s(rHip),
+        [Joint.RIGHT_KNEE]: s(rKn),
+        [Joint.RIGHT_ANKLE]: s(rAn),
+      },
+    };
+  }
+
+  const kin = new KinematicsAnalyzer();
+  for (let i = 0; i <= 15; i++) {
+    const t = i / 30;
+    const out = kin.updateFrame(makeStanding(t, { shiftX: 300 * t, lElbow: 60 + 90 * t }), {
+      lockId: 1,
+      acquired: i === 0,
+    });
+    assert.equal(out.validFrame, true);
+    if (i === 0) {
+      assert.equal(out.joints[KinematicsJoint.LEFT_ELBOW].velocityDegPerSec, null);
+    } else {
+      assert.ok(Math.abs(out.joints[KinematicsJoint.LEFT_ELBOW].velocityDegPerSec - 90) < 0.05);
+      assert.ok(Math.abs(out.comVxTorsoPerSec - 1.5) < 0.05);
+    }
+  }
+
+  const rOcc = kin.updateFrame(makeStanding(16 / 30, { lElbow: 30 }), {
+    lockId: 1,
+    suspectBends: [Joint.LEFT_ELBOW],
+  });
+  assert.equal(rOcc.joints[KinematicsJoint.LEFT_ELBOW].angleDeg, null);
+  assert.equal(rOcc.joints[KinematicsJoint.LEFT_ELBOW].velocityDegPerSec, null);
+  assert.equal(rOcc.symmetry[SymmetryPair.ELBOW].score, null);
+  const rRet = kin.updateFrame(makeStanding(17 / 30, { lElbow: 120 }), { lockId: 1 });
+  assert.ok(rRet.joints[KinematicsJoint.LEFT_ELBOW].angleDeg !== null);
+  assert.equal(rRet.joints[KinematicsJoint.LEFT_ELBOW].velocityDegPerSec, null);
+
+  kin.reset();
+  let lastJump = null;
+  for (let i = 0; i <= 50; i++) {
+    const t = i / 50;
+    let liftPx = 0;
+    if (t >= 0.30 - 1e-9 && t < 0.80 - 1e-9) {
+      const u = (t - 0.30) / 0.50;
+      liftPx = 30 + 40 * Math.sin(u * Math.PI);
+    }
+    lastJump = kin.updateFrame(makeStanding(t, { liftPx }), { lockId: 1, acquired: i === 0 });
+  }
+  assert.equal(lastJump.jump.jumpCount, 1);
+  assert.ok(Math.abs(lastJump.jump.lastAirborneSec - 0.50) <= 0.025);
+  assert.ok(Math.abs(lastJump.jump.lastJumpHeightMeters - (9.80665 * 0.25) / 8) <= 0.03);
+
+  kin.reset();
+  const squat = loadFixture("squat.json", 25.0);
+  let kneeSum = 0;
+  let kneeN = 0;
+  for (let i = 0; i < squat.frames.length; i++) {
+    const out = kin.updateFrame(squat.frames[i], {
+      lockId: 1,
+      suspectBends: squat.suspects[i],
+      acquired: i === 0,
+    });
+    if (out.symmetry[SymmetryPair.KNEE].score !== null) {
+      kneeSum += out.symmetry[SymmetryPair.KNEE].score;
+      kneeN++;
+    }
+    assert.equal(out.jump.jumpCount, 0);
+  }
+  assert.ok(kneeSum / kneeN > 0.90);
+  kin.dispose();
 }
 
 console.log("wasm bindings PASS");

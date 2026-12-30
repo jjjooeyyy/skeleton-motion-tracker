@@ -84,6 +84,24 @@ export const RepCombineMode = Object.freeze({
   MAX: 2,
 });
 
+export const KinematicsJoint = Object.freeze({
+  LEFT_ELBOW: 0,
+  RIGHT_ELBOW: 1,
+  LEFT_KNEE: 2,
+  RIGHT_KNEE: 3,
+  LEFT_SHOULDER: 4,
+  RIGHT_SHOULDER: 5,
+  LEFT_HIP: 6,
+  RIGHT_HIP: 7,
+});
+
+export const SymmetryPair = Object.freeze({
+  ELBOW: 0,
+  KNEE: 1,
+  SHOULDER: 2,
+  HIP: 3,
+});
+
 const JOINT_NAME_MAP = Object.freeze({
   leftShoulder: Joint.LEFT_SHOULDER,
   leftElbow: Joint.LEFT_ELBOW,
@@ -296,6 +314,7 @@ export async function loadTrackerCore(moduleFactory) {
   const trackerFinalizer = createFinalizer((h) => wasm._st_ffi_tracker_destroy(h));
   const activityFinalizer = createFinalizer((h) => wasm._st_ffi_activity_stream_destroy(h));
   const repFinalizer = createFinalizer((h) => wasm._st_ffi_rep_destroy(h));
+  const kinematicsFinalizer = createFinalizer((h) => wasm._st_ffi_kinematics_destroy(h));
 
   function alloc(bytes) {
     const ptr = wasm._malloc(Math.max(bytes, 8));
@@ -731,10 +750,121 @@ export async function loadTrackerCore(moduleFactory) {
     }
   }
 
+  class KinematicsAnalyzer {
+    constructor({
+      maxGap = 0.15,
+      takeoffLiftRatio = 0.12,
+      landingToleranceRatio = 0.06,
+      minHipLiftRatio = 0.04,
+      minAirborneSec = 0.12,
+      maxAirborneSec = 1.50,
+    } = {}) {
+      this._handle = wasm._st_ffi_kinematics_create(
+        maxGap,
+        takeoffLiftRatio,
+        landingToleranceRatio,
+        minHipLiftRatio,
+        minAirborneSec,
+        maxAirborneSec,
+      );
+      if (!this._handle) throw new Error("Failed to create KinematicsAnalyzer");
+      kinematicsFinalizer?.register(this, this._handle, this);
+    }
+
+    dispose() {
+      if (this._handle) {
+        kinematicsFinalizer?.unregister(this);
+        wasm._st_ffi_kinematics_destroy(this._handle);
+        this._handle = 0;
+      }
+    }
+
+    reset() {
+      if (!this._handle) throw new Error("KinematicsAnalyzer has been disposed");
+      wasm._st_ffi_kinematics_reset(this._handle);
+    }
+
+    update(result) {
+      if (!result?.pose || !result.lockId) {
+        return this.updateFrame({ width: 0, height: 0, timestamp: 0, joints: {} }, { lockId: 0 });
+      }
+      return this.updateFrame(result.pose, {
+        lockId: result.lockId,
+        suspectBends: result.suspectBendsMask ?? result.suspectBends ?? 0,
+        acquired: result.state === TrackingState.ACQUIRED,
+      });
+    }
+
+    updateFrame(frame, { lockId = 1, suspectBends = 0, acquired = false } = {}) {
+      if (!this._handle) throw new Error("KinematicsAnalyzer has been disposed");
+      const { present, xyz } = packFrame(frame);
+      const xyzPtr = alloc(JOINT_COUNT * 3 * 8);
+      const intsPtr = alloc(4 * 4);
+      const doublesPtr = alloc(34 * 8);
+      try {
+        wasm.HEAPF64.set(xyz, xyzPtr >> 3);
+        wasm._st_ffi_kinematics_update(
+          this._handle,
+          Number(frame.width),
+          Number(frame.height),
+          Number(frame.timestamp),
+          Number(lockId),
+          present,
+          jointsToMask(suspectBends),
+          xyzPtr,
+          acquired ? 1 : 0,
+          intsPtr,
+          doublesPtr,
+        );
+        const i = intsPtr >> 2;
+        const d = doublesPtr >> 3;
+        const joints = {};
+        for (let k = 0; k < 8; k++) {
+          joints[k] = {
+            angleDeg: optNumber(wasm.HEAPF64[d + k]),
+            velocityDegPerSec: optNumber(wasm.HEAPF64[d + 8 + k]),
+          };
+        }
+        const symmetry = {};
+        for (let p = 0; p < 4; p++) {
+          symmetry[p] = {
+            angleDiffDeg: optNumber(wasm.HEAPF64[d + 16 + p]),
+            score: optNumber(wasm.HEAPF64[d + 20 + p]),
+          };
+        }
+        return {
+          validFrame: wasm.HEAP32[i + 0] !== 0,
+          joints,
+          symmetry,
+          overallSymmetry: optNumber(wasm.HEAPF64[d + 24]),
+          comX: optNumber(wasm.HEAPF64[d + 25]),
+          comY: optNumber(wasm.HEAPF64[d + 26]),
+          torsoHeightPx: optNumber(wasm.HEAPF64[d + 27]),
+          comVxTorsoPerSec: optNumber(wasm.HEAPF64[d + 28]),
+          comVyTorsoPerSec: optNumber(wasm.HEAPF64[d + 29]),
+          comSpeedTorsoPerSec: optNumber(wasm.HEAPF64[d + 30]),
+          jump: {
+            isAirborne: wasm.HEAP32[i + 1] !== 0,
+            justLanded: wasm.HEAP32[i + 2] !== 0,
+            jumpCount: wasm.HEAP32[i + 3],
+            currentAirborneSec: wasm.HEAPF64[d + 31],
+            lastAirborneSec: optNumber(wasm.HEAPF64[d + 32]),
+            lastJumpHeightMeters: optNumber(wasm.HEAPF64[d + 33]),
+          },
+        };
+      } finally {
+        wasm._free(xyzPtr);
+        wasm._free(intsPtr);
+        wasm._free(doublesPtr);
+      }
+    }
+  }
+
   return {
     SubjectTracker,
     ActivityDetector,
     RepCounter,
+    KinematicsAnalyzer,
     classifyActivity,
     validateRepRule,
     repRuleForActivity,
@@ -747,5 +877,7 @@ export async function loadTrackerCore(moduleFactory) {
     ActivitySide,
     RepPhase,
     RepCombineMode,
+    KinematicsJoint,
+    SymmetryPair,
   };
 }

@@ -164,6 +164,41 @@ ST_FFI_API void st_ffi_rep_update(
     int32_t *out_ints7,
     double *out_doubles4);
 
+// --- Sport-Agnostic KinematicsAnalyzer ---
+ST_FFI_API void *st_ffi_kinematics_create(
+    double max_gap,
+    double takeoff_lift_ratio,
+    double landing_tolerance_ratio,
+    double min_hip_lift_ratio,
+    double min_airborne_sec,
+    double max_airborne_sec);
+ST_FFI_API void st_ffi_kinematics_destroy(void *handle);
+ST_FFI_API void st_ffi_kinematics_reset(void *handle);
+
+// Feed one frame into the sport-agnostic kinematics analyzer.
+// out_ints4:     [4] int32: [valid_frame, is_airborne, just_landed, jump_count]
+// out_doubles34: [34] double:
+//   [0..7]   jointAnglesDeg (leftElbow, rightElbow, leftKnee, rightKnee, leftShoulder, rightShoulder, leftHip, rightHip)
+//   [8..15]  jointVelocitiesDegPerSec
+//   [16..19] pairAngleDiffDeg (elbow, knee, shoulder, hip)
+//   [20..23] pairSymmetry (elbow, knee, shoulder, hip)
+//   [24]     overallSymmetry
+//   [25..27] comX, comY, torsoHeightPx
+//   [28..30] comVxTorsoPerSec, comVyTorsoPerSec, comSpeedTorsoPerSec
+//   [31..33] currentAirborneSec, lastAirborneSec, lastJumpHeightMeters
+ST_FFI_API void st_ffi_kinematics_update(
+    void *handle,
+    double width,
+    double height,
+    double timestamp,
+    double lock_id,
+    uint32_t present,
+    uint32_t suspect_bends,
+    const double *joints_xyz,
+    int32_t acquired,
+    int32_t *out_ints4,
+    double *out_doubles34);
+
 #ifdef __cplusplus
 }
 #endif

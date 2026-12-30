@@ -11,6 +11,8 @@ from skeleton_motion_tracker import (
     ActivitySide,
     Frame,
     Joint,
+    KinematicsAnalyzer,
+    KinematicsJoint,
     Landmark,
     Region,
     RepCombineMode,
@@ -19,6 +21,7 @@ from skeleton_motion_tracker import (
     RepRuleSpec,
     Sample,
     SubjectTracker,
+    SymmetryPair,
     TrackingState,
     classify_activity,
     loss_grace,
@@ -320,6 +323,131 @@ class PythonBindingsTest(unittest.TestCase):
         self.assertFalse(bad_rule.validate())
         with self.assertRaises(ValueError):
             RepCounter.from_rule(bad_rule)
+
+    def test_kinematics_analytical_occlusion_jump_and_real_clips(self) -> None:
+        def make_standing(
+            ts: float,
+            *,
+            lift_px: float = 0.0,
+            shift_x: float = 0.0,
+            l_elbow: float = 160.0,
+            r_elbow: float = 160.0,
+            l_knee: float = 175.0,
+            r_knee: float = 175.0,
+        ) -> Frame:
+            l_sh = (460.0 + shift_x, 200.0 - lift_px)
+            r_sh = (540.0 + shift_x, 200.0 - lift_px)
+            l_hip = (470.0 + shift_x, 400.0 - lift_px)
+            r_hip = (530.0 + shift_x, 400.0 - lift_px)
+            l_el = (l_sh[0], l_sh[1] + 100.0)
+            r_el = (r_sh[0], r_sh[1] + 100.0)
+            l_wr = (
+                l_el[0] - 100.0 * math.sin(math.radians(l_elbow)),
+                l_el[1] - 100.0 * math.cos(math.radians(l_elbow)),
+            )
+            r_wr = (
+                r_el[0] + 100.0 * math.sin(math.radians(r_elbow)),
+                r_el[1] - 100.0 * math.cos(math.radians(r_elbow)),
+            )
+            l_kn = (l_hip[0], l_hip[1] + 120.0)
+            r_kn = (r_hip[0], r_hip[1] + 120.0)
+            l_an = (
+                l_kn[0] - 120.0 * math.sin(math.radians(l_knee)),
+                l_kn[1] - 120.0 * math.cos(math.radians(l_knee)),
+            )
+            r_an = (
+                r_kn[0] + 120.0 * math.sin(math.radians(r_knee)),
+                r_kn[1] - 120.0 * math.cos(math.radians(r_knee)),
+            )
+            pts = {
+                Joint.LEFT_SHOULDER: Sample(*l_sh, 0.95),
+                Joint.LEFT_ELBOW: Sample(*l_el, 0.95),
+                Joint.LEFT_WRIST: Sample(*l_wr, 0.95),
+                Joint.LEFT_HIP: Sample(*l_hip, 0.95),
+                Joint.LEFT_KNEE: Sample(*l_kn, 0.95),
+                Joint.LEFT_ANKLE: Sample(*l_an, 0.95),
+                Joint.RIGHT_SHOULDER: Sample(*r_sh, 0.95),
+                Joint.RIGHT_ELBOW: Sample(*r_el, 0.95),
+                Joint.RIGHT_WRIST: Sample(*r_wr, 0.95),
+                Joint.RIGHT_HIP: Sample(*r_hip, 0.95),
+                Joint.RIGHT_KNEE: Sample(*r_kn, 0.95),
+                Joint.RIGHT_ANKLE: Sample(*r_an, 0.95),
+            }
+            return Frame(width=1.0, height=1.0, timestamp=ts, joints=pts)
+
+        with KinematicsAnalyzer() as kin:
+            # Constant 90 deg/s elbow sweep + 1.5 torso/s horizontal CoM speed.
+            for i in range(16):
+                t = i / 30.0
+                out = kin.update_frame(
+                    make_standing(t, shift_x=300.0 * t, l_elbow=60.0 + 90.0 * t),
+                    lock_id=1,
+                    acquired=(i == 0),
+                )
+                self.assertTrue(out.valid_frame)
+                if i == 0:
+                    self.assertIsNone(out.joints[KinematicsJoint.LEFT_ELBOW].velocity_deg_per_sec)
+                else:
+                    self.assertAlmostEqual(
+                        out.joints[KinematicsJoint.LEFT_ELBOW].velocity_deg_per_sec or 0.0,
+                        90.0,
+                        places=2,
+                    )
+                    self.assertAlmostEqual(out.com_vx_torso_per_sec or 0.0, 1.5, places=2)
+
+            # suspectBends occlusion must withhold angle/velocity and suppress return spike.
+            r_occ = kin.update_frame(
+                make_standing(16 / 30.0, l_elbow=30.0),
+                lock_id=1,
+                suspect_bends=[Joint.LEFT_ELBOW],
+            )
+            self.assertIsNone(r_occ.joints[KinematicsJoint.LEFT_ELBOW].angle_deg)
+            self.assertIsNone(r_occ.joints[KinematicsJoint.LEFT_ELBOW].velocity_deg_per_sec)
+            self.assertIsNone(r_occ.symmetry[SymmetryPair.ELBOW].score)
+            r_ret = kin.update_frame(make_standing(17 / 30.0, l_elbow=120.0), lock_id=1)
+            self.assertIsNotNone(r_ret.joints[KinematicsJoint.LEFT_ELBOW].angle_deg)
+            self.assertIsNone(r_ret.joints[KinematicsJoint.LEFT_ELBOW].velocity_deg_per_sec)
+
+            # 0.50s simulated vertical jump -> height ~0.306m.
+            kin.reset()
+            last_jump = None
+            for i in range(51):
+                t = i / 50.0
+                lift = 0.0
+                if 0.30 - 1e-9 <= t < 0.80 - 1e-9:
+                    u = (t - 0.30) / 0.50
+                    lift = 30.0 + 40.0 * math.sin(u * math.pi)
+                last_jump = kin.update_frame(make_standing(t, lift_px=lift), lock_id=1, acquired=(i == 0))
+            assert last_jump is not None
+            self.assertEqual(last_jump.jump.jump_count, 1)
+            self.assertAlmostEqual(last_jump.jump.last_airborne_sec or 0.0, 0.50, delta=0.025)
+            self.assertAlmostEqual(
+                last_jump.jump.last_jump_height_meters or 0.0,
+                9.80665 * 0.25 / 8.0,
+                delta=0.03,
+            )
+
+            # Real clips: squat (grounded 0 jumps, high knee symmetry) + sixth.json suspect honesty.
+            kin.reset()
+            squat_frames, squat_suspect = load_fixture("squat.json", 25.0)
+            knee_syms = []
+            for idx, frame in enumerate(squat_frames):
+                out = kin.update_frame(frame, lock_id=1, suspect_bends=squat_suspect[idx], acquired=(idx == 0))
+                if out.symmetry[SymmetryPair.KNEE].score is not None:
+                    knee_syms.append(out.symmetry[SymmetryPair.KNEE].score)
+                self.assertEqual(out.jump.jump_count, 0)
+            self.assertGreater(sum(knee_syms) / len(knee_syms), 0.90)
+
+            kin.reset()
+            curl_frames, curl_suspect = load_fixture("sixth.json", 30000.0 / 1001.0)
+            checked_suspect = 0
+            for idx, frame in enumerate(curl_frames):
+                out = kin.update_frame(frame, lock_id=1, suspect_bends=curl_suspect[idx], acquired=(idx == 0))
+                if curl_suspect[idx] & (1 << int(Joint.LEFT_ELBOW)):
+                    checked_suspect += 1
+                    self.assertIsNone(out.joints[KinematicsJoint.LEFT_ELBOW].angle_deg)
+                    self.assertIsNone(out.joints[KinematicsJoint.LEFT_ELBOW].velocity_deg_per_sec)
+            self.assertGreaterEqual(checked_suspect, 5)
 
 
 if __name__ == "__main__":

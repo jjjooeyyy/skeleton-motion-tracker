@@ -205,3 +205,31 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
         p_double,
     ]
     lib.st_ffi_rep_update.restype = None
+
+    lib.st_ffi_kinematics_create.argtypes = [
+        c_double,
+        c_double,
+        c_double,
+        c_double,
+        c_double,
+        c_double,
+    ]
+    lib.st_ffi_kinematics_create.restype = c_void_p
+    lib.st_ffi_kinematics_destroy.argtypes = [c_void_p]
+    lib.st_ffi_kinematics_destroy.restype = None
+    lib.st_ffi_kinematics_reset.argtypes = [c_void_p]
+    lib.st_ffi_kinematics_reset.restype = None
+    lib.st_ffi_kinematics_update.argtypes = [
+        c_void_p,
+        c_double,
+        c_double,
+        c_double,
+        c_double,
+        c_uint32,
+        c_uint32,
+        p_double,
+        c_int32,
+        p_int32,
+        p_double,
+    ]
+    lib.st_ffi_kinematics_update.restype = None

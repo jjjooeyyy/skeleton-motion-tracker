@@ -7,6 +7,7 @@ add_library(tracker-core STATIC
     Sources/TrackerCore/TrackerCore.cpp
     Sources/TrackerCore/ActivityDetector.cpp
     Sources/TrackerCore/RepCounter.cpp
+    Sources/TrackerCore/Kinematics.cpp
 )
 target_include_directories(tracker-core PUBLIC Sources/TrackerCore/include)
 target_compile_features(tracker-core PUBLIC cxx_std_17)
@@ -40,3 +41,8 @@ add_executable(tracker-rep-counter Tests/RepCounter.cpp)
 target_link_libraries(tracker-rep-counter PRIVATE tracker-core)
 add_test(NAME tracker-rep-counter
          COMMAND tracker-rep-counter "${CMAKE_CURRENT_SOURCE_DIR}/Tools/TrackerWeb")
+
+add_executable(tracker-kinematics Tests/Kinematics.cpp)
+target_link_libraries(tracker-kinematics PRIVATE tracker-core)
+add_test(NAME tracker-kinematics
+         COMMAND tracker-kinematics "${CMAKE_CURRENT_SOURCE_DIR}/Tools/TrackerWeb")

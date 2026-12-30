@@ -2,5 +2,6 @@ module TrackerCore {
     header "TrackerCore.h"
     header "ActivityDetector.h"
     header "RepCounter.h"
+    header "Kinematics.h"
     export *
 }

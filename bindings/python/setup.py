@@ -44,6 +44,7 @@ class BuildFFILibrary(build_ext):
             str(root / "Sources" / "TrackerCore" / "TrackerCore.cpp"),
             str(root / "Sources" / "TrackerCore" / "ActivityDetector.cpp"),
             str(root / "Sources" / "TrackerCore" / "RepCounter.cpp"),
+            str(root / "Sources" / "TrackerCore" / "Kinematics.cpp"),
             str(root / "bindings" / "c_abi" / "tracker_ffi.cpp"),
         ]
         include_dirs = [

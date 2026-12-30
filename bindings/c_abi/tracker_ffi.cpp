@@ -1,6 +1,7 @@
 #include "tracker_ffi.h"
 
 #include "ActivityDetector.h"
+#include "Kinematics.h"
 #include "RepCounter.h"
 #include "TrackerCore.h"
 
@@ -483,6 +484,102 @@ ST_FFI_API void st_ffi_rep_update(
         out_doubles4[1] = s.lastRepDurationSec;
         out_doubles4[2] = s.lastRepMinAngleDeg;
         out_doubles4[3] = s.lastRepMaxAngleDeg;
+    }
+}
+
+// --- KinematicsAnalyzer ---
+
+ST_FFI_API void *st_ffi_kinematics_create(
+    double max_gap,
+    double takeoff_lift_ratio,
+    double landing_tolerance_ratio,
+    double min_hip_lift_ratio,
+    double min_airborne_sec,
+    double max_airborne_sec) {
+    auto *analyzer = new STKinematicsAnalyzer{};
+    STKinematicsConfig cfg = st_kinematics_default_config();
+    if (std::isfinite(max_gap) && max_gap > 0.0) cfg.maxGap = max_gap;
+    if (std::isfinite(takeoff_lift_ratio) && takeoff_lift_ratio > 0.0) {
+        cfg.takeoffLiftRatio = takeoff_lift_ratio;
+    }
+    if (std::isfinite(landing_tolerance_ratio) && landing_tolerance_ratio >= 0.0) {
+        cfg.landingToleranceRatio = landing_tolerance_ratio;
+    }
+    if (std::isfinite(min_hip_lift_ratio) && min_hip_lift_ratio >= 0.0) {
+        cfg.minHipLiftRatio = min_hip_lift_ratio;
+    }
+    if (std::isfinite(min_airborne_sec) && min_airborne_sec >= 0.0) {
+        cfg.minAirborneSec = min_airborne_sec;
+    }
+    if (std::isfinite(max_airborne_sec) && max_airborne_sec > 0.0) {
+        cfg.maxAirborneSec = max_airborne_sec;
+    }
+    st_kinematics_init(analyzer, &cfg);
+    return analyzer;
+}
+
+ST_FFI_API void st_ffi_kinematics_destroy(void *handle) {
+    delete static_cast<STKinematicsAnalyzer *>(handle);
+}
+
+ST_FFI_API void st_ffi_kinematics_reset(void *handle) {
+    if (!handle) return;
+    st_kinematics_reset(static_cast<STKinematicsAnalyzer *>(handle));
+}
+
+ST_FFI_API void st_ffi_kinematics_update(
+    void *handle,
+    double width,
+    double height,
+    double timestamp,
+    double lock_id,
+    uint32_t present,
+    uint32_t suspect_bends,
+    const double *joints_xyz,
+    int32_t acquired,
+    int32_t *out_ints4,
+    double *out_doubles34) {
+    if (!handle) {
+        if (out_ints4) {
+            for (int i = 0; i < 4; ++i) out_ints4[i] = 0;
+        }
+        if (out_doubles34) {
+            for (int i = 0; i < 34; ++i) out_doubles34[i] = NAN;
+            out_doubles34[31] = 0.0;
+        }
+        return;
+    }
+    STActivitySample sample{};
+    sample.frame = buildFrame(width, height, timestamp, present, joints_xyz);
+    sample.lockID = toLockID(lock_id);
+    sample.suspectBends = suspect_bends;
+    const STKinematicsState s = st_kinematics_update(
+        static_cast<STKinematicsAnalyzer *>(handle), &sample, acquired != 0);
+    if (out_ints4) {
+        out_ints4[0] = s.validFrame ? 1 : 0;
+        out_ints4[1] = s.isAirborne ? 1 : 0;
+        out_ints4[2] = s.justLanded ? 1 : 0;
+        out_ints4[3] = static_cast<int32_t>(s.jumpCount);
+    }
+    if (out_doubles34) {
+        for (int i = 0; i < ST_KIN_JOINT_COUNT; ++i) {
+            out_doubles34[i] = s.jointAnglesDeg[i];
+            out_doubles34[8 + i] = s.jointVelocitiesDegPerSec[i];
+        }
+        for (int p = 0; p < ST_KIN_PAIR_COUNT; ++p) {
+            out_doubles34[16 + p] = s.pairAngleDiffDeg[p];
+            out_doubles34[20 + p] = s.pairSymmetry[p];
+        }
+        out_doubles34[24] = s.overallSymmetry;
+        out_doubles34[25] = s.comX;
+        out_doubles34[26] = s.comY;
+        out_doubles34[27] = s.torsoHeightPx;
+        out_doubles34[28] = s.comVxTorsoPerSec;
+        out_doubles34[29] = s.comVyTorsoPerSec;
+        out_doubles34[30] = s.comSpeedTorsoPerSec;
+        out_doubles34[31] = s.currentAirborneSec;
+        out_doubles34[32] = s.lastAirborneSec;
+        out_doubles34[33] = s.lastJumpHeightMeters;
     }
 }
 

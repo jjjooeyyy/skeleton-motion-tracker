@@ -19,9 +19,9 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 
 | Component | Path | Purpose |
 |---|---|---|
-| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), occlusion-aware rep counter (`RepCounter.h`), replay CLI (`CMakeLists.txt`). |
-| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `RepCounter`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
-| Python Binding (`pip`) | [`bindings/python`](bindings/python/README.md) | Zero-runtime-dependency `ctypes` package wrapping the C++17 FFI (`SubjectTracker`, `ActivityDetector`, `RepCounter`) for YOLO-Pose / MediaPipe / MMPose workflows. |
+| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), occlusion-aware rep counter + custom rule engine (`RepCounter.h`), sport-agnostic kinematics (`Kinematics.h`), replay CLI (`CMakeLists.txt`). |
+| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `RepCounter` (+ `CustomRepRule`), `KinematicsAnalyzer`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
+| Python Binding (`pip`) | [`bindings/python`](bindings/python/README.md) | Zero-runtime-dependency `ctypes` package wrapping the C++17 FFI (`SubjectTracker`, `ActivityDetector`, `RepCounter`, `KinematicsAnalyzer`) for YOLO-Pose / MediaPipe / MMPose workflows. |
 | WebAssembly / npm Binding | [`bindings/wasm`](bindings/wasm/README.md) | Single-file ESM + TypeScript WebAssembly wrapper (`loadTrackerCore`) compiling the same C++17 core for browsers, Web Workers, and Node.js. |
 | Static Interactive Demo | [`docs/demo/`](docs/demo/index.html) | Zero-backend 6/6 real-clip skeleton playback, auto activity detection, `suspectBends` gaps, drag-to-simulate angles. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
@@ -128,6 +128,21 @@ Extend `RepCounter` to any repetition-based exercise (pull-ups, deadlifts, later
 - **Python**: `rule = RepRuleSpec.from_json("Examples/MotionRules/pull_up.json"); reps = RepCounter.from_rule(rule)`
 - **WebAssembly / JS**: `const reps = RepCounter.fromRule(JSON.parse(jsonText))`
 - **C / C++17**: `st_rep_init_custom(&counter, &ruleSpec, nullptr)` / `st_rep_rule_for_activity(...)`
+
+### Sport-Agnostic Kinematics (Any Sport or Movement)
+
+For movements beyond repetition counting (golf swings, basketball jump shots, tennis serves, running, rehab), attach `KinematicsAnalyzer` to any `SubjectTracker` stream to compute 8 joint angles & angular velocities (`deg/s`), bilateral left/right symmetry (`0..1`), torso-normalized center-of-mass (CoM) velocity, and distance-independent jump flight time & height (`g * t^2 / 8`). Angles and velocities are withheld (`nil` / `NaN`) on `suspectBends` frames with zero cross-occlusion derivative spikes:
+
+```swift
+var kin = KinematicsAnalyzer()
+let k = kin.update(result, interior: interior)
+// k.joints[.leftElbow]?.velocityDegPerSec, k.symmetry[.knee]?.score, k.comSpeedTorsoPerSec
+// k.jump.isAirborne, k.jump.lastAirborneSec, k.jump.lastJumpHeightMeters
+```
+
+- **C / C++17**: `st_kinematics_init(&analyzer, nullptr); STKinematicsState k = st_kinematics_update(&analyzer, &sample, acquired);`
+- **Python**: `with KinematicsAnalyzer() as kin: k = kin.update(track)`
+- **WebAssembly / JS**: `const kin = new KinematicsAnalyzer(); const k = kin.update(track);`
 
 ### Python Package (`pip`, zero runtime dependencies)
 

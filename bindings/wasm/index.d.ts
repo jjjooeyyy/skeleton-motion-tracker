@@ -90,6 +90,26 @@ export declare const RepCombineMode: {
 export type RepCombineModeValue = (typeof RepCombineMode)[keyof typeof RepCombineMode];
 export type JointRef = JointId | string;
 
+export declare const KinematicsJoint: {
+  readonly LEFT_ELBOW: 0;
+  readonly RIGHT_ELBOW: 1;
+  readonly LEFT_KNEE: 2;
+  readonly RIGHT_KNEE: 3;
+  readonly LEFT_SHOULDER: 4;
+  readonly RIGHT_SHOULDER: 5;
+  readonly LEFT_HIP: 6;
+  readonly RIGHT_HIP: 7;
+};
+export type KinematicsJointId = (typeof KinematicsJoint)[keyof typeof KinematicsJoint];
+
+export declare const SymmetryPair: {
+  readonly ELBOW: 0;
+  readonly KNEE: 1;
+  readonly SHOULDER: 2;
+  readonly HIP: 3;
+};
+export type SymmetryPairId = (typeof SymmetryPair)[keyof typeof SymmetryPair];
+
 export interface RepRuleSpec {
   name?: string;
   description?: string;
@@ -161,6 +181,48 @@ export interface RepUpdate {
   lastRepMaxAngleDeg: number | null;
 }
 
+export interface JointKinematics {
+  angleDeg: number | null;
+  velocityDegPerSec: number | null;
+}
+
+export interface PairSymmetry {
+  angleDiffDeg: number | null;
+  score: number | null;
+}
+
+export interface JumpMetrics {
+  isAirborne: boolean;
+  justLanded: boolean;
+  jumpCount: number;
+  currentAirborneSec: number;
+  lastAirborneSec: number | null;
+  lastJumpHeightMeters: number | null;
+}
+
+export interface KinematicsUpdate {
+  validFrame: boolean;
+  joints: Record<KinematicsJointId, JointKinematics>;
+  symmetry: Record<SymmetryPairId, PairSymmetry>;
+  overallSymmetry: number | null;
+  comX: number | null;
+  comY: number | null;
+  torsoHeightPx: number | null;
+  comVxTorsoPerSec: number | null;
+  comVyTorsoPerSec: number | null;
+  comSpeedTorsoPerSec: number | null;
+  jump: JumpMetrics;
+}
+
+export interface KinematicsOptions {
+  maxGap?: number;
+  takeoffLiftRatio?: number;
+  landingToleranceRatio?: number;
+  minHipLiftRatio?: number;
+  minAirborneSec?: number;
+  maxAirborneSec?: number;
+}
+
 export interface TrackOptions {
   requiring: readonly LandmarkId[];
   crop: Region;
@@ -216,10 +278,18 @@ export interface RepCounterConstructor {
   fromRule(rule: RepRuleSpec, options?: RepCounterOptions): RepCounterInstance;
 }
 
+export interface KinematicsAnalyzerInstance {
+  update(result: TrackingResult): KinematicsUpdate;
+  updateFrame(frame: Frame, options?: FrameUpdateOptions): KinematicsUpdate;
+  reset(): void;
+  dispose(): void;
+}
+
 export interface TrackerCoreModule {
   SubjectTracker: new () => SubjectTrackerInstance;
   ActivityDetector: new (options?: ActivityDetectorOptions) => ActivityDetectorInstance;
   RepCounter: RepCounterConstructor;
+  KinematicsAnalyzer: new (options?: KinematicsOptions) => KinematicsAnalyzerInstance;
   classifyActivity(
     frames: readonly Frame[],
     options?: { lockIds?: readonly number[]; suspectBends?: readonly (number | readonly JointId[])[] },
@@ -235,6 +305,8 @@ export interface TrackerCoreModule {
   ActivitySide: typeof ActivitySide;
   RepPhase: typeof RepPhase;
   RepCombineMode: typeof RepCombineMode;
+  KinematicsJoint: typeof KinematicsJoint;
+  SymmetryPair: typeof SymmetryPair;
 }
 
 export declare function loadTrackerCore(moduleFactory?: () => Promise<unknown>): Promise<TrackerCoreModule>;

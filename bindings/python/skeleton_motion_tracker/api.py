@@ -94,6 +94,24 @@ class RepCombineMode(IntEnum):
     MAX = 2
 
 
+class KinematicsJoint(IntEnum):
+    LEFT_ELBOW = 0
+    RIGHT_ELBOW = 1
+    LEFT_KNEE = 2
+    RIGHT_KNEE = 3
+    LEFT_SHOULDER = 4
+    RIGHT_SHOULDER = 5
+    LEFT_HIP = 6
+    RIGHT_HIP = 7
+
+
+class SymmetryPair(IntEnum):
+    ELBOW = 0
+    KNEE = 1
+    SHOULDER = 2
+    HIP = 3
+
+
 _JOINT_NAME_TO_ENUM: dict[str, Joint] = {
     "leftShoulder": Joint.LEFT_SHOULDER,
     "leftElbow": Joint.LEFT_ELBOW,
@@ -441,6 +459,43 @@ class RepUpdate:
     last_rep_duration_sec: float | None
     last_rep_min_angle_deg: float | None
     last_rep_max_angle_deg: float | None
+
+
+@dataclass(frozen=True)
+class JointKinematics:
+    angle_deg: float | None
+    velocity_deg_per_sec: float | None
+
+
+@dataclass(frozen=True)
+class PairSymmetry:
+    angle_diff_deg: float | None
+    score: float | None
+
+
+@dataclass(frozen=True)
+class JumpMetrics:
+    is_airborne: bool
+    just_landed: bool
+    jump_count: int
+    current_airborne_sec: float
+    last_airborne_sec: float | None
+    last_jump_height_meters: float | None
+
+
+@dataclass(frozen=True)
+class KinematicsUpdate:
+    valid_frame: bool
+    joints: dict[KinematicsJoint, JointKinematics]
+    symmetry: dict[SymmetryPair, PairSymmetry]
+    overall_symmetry: float | None
+    com_x: float | None
+    com_y: float | None
+    torso_height_px: float | None
+    com_vx_torso_per_sec: float | None
+    com_vy_torso_per_sec: float | None
+    com_speed_torso_per_sec: float | None
+    jump: JumpMetrics
 
 
 def _opt_float(value: float) -> float | None:
@@ -905,4 +960,127 @@ class RepCounter:
             last_rep_duration_sec=_opt_float(float(out_doubles4[1])),
             last_rep_min_angle_deg=_opt_float(float(out_doubles4[2])),
             last_rep_max_angle_deg=_opt_float(float(out_doubles4[3])),
+        )
+
+
+class KinematicsAnalyzer:
+    """Sport-agnostic streaming kinematics analyzer backed by C++17 TrackerCore."""
+
+    def __init__(
+        self,
+        *,
+        max_gap: float = 0.15,
+        takeoff_lift_ratio: float = 0.12,
+        landing_tolerance_ratio: float = 0.06,
+        min_hip_lift_ratio: float = 0.04,
+        min_airborne_sec: float = 0.12,
+        max_airborne_sec: float = 1.50,
+    ) -> None:
+        self._lib = load_library()
+        self._handle = self._lib.st_ffi_kinematics_create(
+            float(max_gap),
+            float(takeoff_lift_ratio),
+            float(landing_tolerance_ratio),
+            float(min_hip_lift_ratio),
+            float(min_airborne_sec),
+            float(max_airborne_sec),
+        )
+        if not self._handle:
+            raise MemoryError("Failed to allocate native KinematicsAnalyzer")
+
+    def close(self) -> None:
+        if getattr(self, "_handle", None):
+            self._lib.st_ffi_kinematics_destroy(self._handle)
+            self._handle = None
+
+    def __del__(self) -> None:
+        self.close()
+
+    def __enter__(self) -> KinematicsAnalyzer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def reset(self) -> None:
+        if not self._handle:
+            raise RuntimeError("KinematicsAnalyzer has been closed")
+        self._lib.st_ffi_kinematics_reset(self._handle)
+
+    def update(self, result: TrackingResult) -> KinematicsUpdate:
+        """Feed one TrackingResult from SubjectTracker.track()."""
+        if result.pose is None or result.lock_id is None:
+            return self.update_frame(
+                Frame(0.0, 0.0, 0.0),
+                lock_id=0,
+                suspect_bends=0,
+                acquired=False,
+            )
+        return self.update_frame(
+            result.pose,
+            lock_id=result.lock_id,
+            suspect_bends=result.suspect_bends_mask,
+            acquired=result.state == TrackingState.ACQUIRED,
+        )
+
+    def update_frame(
+        self,
+        frame: Frame,
+        *,
+        lock_id: int = 1,
+        suspect_bends: Iterable[int] | int = 0,
+        acquired: bool = False,
+    ) -> KinematicsUpdate:
+        if not self._handle:
+            raise RuntimeError("KinematicsAnalyzer has been closed")
+        present, packed = _pack_frame(frame)
+        xyz_arr = (ctypes.c_double * (JOINT_COUNT * 3))(*packed)
+        out_ints4 = (ctypes.c_int32 * 4)()
+        out_doubles34 = (ctypes.c_double * 34)()
+        self._lib.st_ffi_kinematics_update(
+            self._handle,
+            float(frame.width),
+            float(frame.height),
+            float(frame.timestamp),
+            float(lock_id),
+            present,
+            _joints_to_mask(suspect_bends),
+            xyz_arr,
+            1 if acquired else 0,
+            out_ints4,
+            out_doubles34,
+        )
+        joints = {
+            KinematicsJoint(i): JointKinematics(
+                angle_deg=_opt_float(float(out_doubles34[i])),
+                velocity_deg_per_sec=_opt_float(float(out_doubles34[8 + i])),
+            )
+            for i in range(8)
+        }
+        symmetry = {
+            SymmetryPair(p): PairSymmetry(
+                angle_diff_deg=_opt_float(float(out_doubles34[16 + p])),
+                score=_opt_float(float(out_doubles34[20 + p])),
+            )
+            for p in range(4)
+        }
+        return KinematicsUpdate(
+            valid_frame=bool(out_ints4[0]),
+            joints=joints,
+            symmetry=symmetry,
+            overall_symmetry=_opt_float(float(out_doubles34[24])),
+            com_x=_opt_float(float(out_doubles34[25])),
+            com_y=_opt_float(float(out_doubles34[26])),
+            torso_height_px=_opt_float(float(out_doubles34[27])),
+            com_vx_torso_per_sec=_opt_float(float(out_doubles34[28])),
+            com_vy_torso_per_sec=_opt_float(float(out_doubles34[29])),
+            com_speed_torso_per_sec=_opt_float(float(out_doubles34[30])),
+            jump=JumpMetrics(
+                is_airborne=bool(out_ints4[1]),
+                just_landed=bool(out_ints4[2]),
+                jump_count=int(out_ints4[3]),
+                current_airborne_sec=float(out_doubles34[31]),
+                last_airborne_sec=_opt_float(float(out_doubles34[32])),
+                last_jump_height_meters=_opt_float(float(out_doubles34[33])),
+            ),
         )
