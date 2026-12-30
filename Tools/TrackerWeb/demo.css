@@ -33,3 +33,4 @@ input,label{accent-color:#72f0da;cursor:pointer}
   #scene svg{height:clamp(335px,49vh,490px)}
 }
 #activity{margin:12px auto 8px 0}#next{font-size:14px;flex-shrink:0}
+@media(max-width:600px){#activity{font-size:clamp(16px,4.9vw,23px)}#next{padding:8px}.bar{gap:6px}}

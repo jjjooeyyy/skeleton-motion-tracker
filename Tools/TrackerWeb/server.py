@@ -14,6 +14,7 @@ FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascrip
          "/style.css": ("style.css", "text/css"), "/demo": ("demo.html", "text/html"),
          "/demo.js": ("demo.js", "text/javascript"), "/demo.css": ("demo.css", "text/css"),
          "/activity.js": ("activity.js", "text/javascript"), "/second.json": ("second.json", "application/json"),
+         "/poses.js": ("poses.js", "text/javascript"), "/third.json": ("third.json", "application/json"),
          "/squat.json": ("squat.json", "application/json")}
 
 

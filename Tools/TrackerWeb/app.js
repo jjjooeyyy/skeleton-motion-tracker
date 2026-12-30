@@ -8,7 +8,7 @@ const colors = ['#006d69','#b24516']
 let rows = [], file, ready = false, busy = false, replay = false
 
 function measure(row, base) {
-  const [a,b,c] = [base-1,base,base+1].map(i => row.points[i])
+  const [a,b,c] = indices(base).map(i => row.points[i])
   if (!a || !b || !c || row.suspectBends.includes(b.name)) return null
   const direction = p => Math.atan2((p.y-b.y)*row.height,(p.x-b.x)*row.width)
   if ([a,c].some(p => p.x === b.x && p.y === b.y)) return null
@@ -26,13 +26,12 @@ function prepare(data) {
     points:row.points.map(p => [p.x*row.width,p.y*row.height]),
     suspect:row.joints.filter(p => row.suspectBends.includes(p.name)).map(p => p.id)
   }))) : {kind:$('sport').value}
-  const name = {squat:'深蹲',pushUp:'掌上壓',bicepCurl:'彎舉'}[result.kind]
+  const [name,joint,label] = activities[result.kind] || []
   $('activity').textContent = name ? (auto ? '自動辨識 · ' : '手動 · ')+name : '未能辨識'
-  const knee = result.kind === 'squat'
-  if (name) $('curve').textContent = $('joint').textContent = knee ? '膝關節角度' : '手肘角度'
+  if (name) $('curve').textContent = $('joint').textContent = label+'關節角度'
   for (const row of data) {
     row.angles = [0,6].map(side => !name || (auto && !result.sides.has(side))
-      ? null : measure(row,side+(knee ? 4 : 1)))
+      ? null : measure(row,side+joint))
   }
   return data
 }

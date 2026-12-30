@@ -5,7 +5,7 @@ const sides = [
   {key:'r', base:6, color:'#ffa975', handle:$('right')},
   {key:'l', base:0, color:'#72f0da', handle:$('left')}
 ]
-let initial, fps, active
+let initial, fps, active, source
 let frames, frame, animation = 0, drag
 const edits = new Map()
 
@@ -32,11 +32,11 @@ function draw() {
   for (const {key,base,joint:i,color,handle,enabled} of active) {
 
     if ($('trail').checked) {
-      for (const joint of [i,i-1,base+2]) {
+      for (const joint of new Set([...indices(i),base+2])) {
         parts.push(line(frames.slice(0,frame+1).map(f => f[joint]),color,5,'opacity=".32"'))
       }
     }
-    if (edits.has(i)) parts.push(line(raw.slice(i-1,i+2),'white',4,'stroke-dasharray="9 10"'))
+    if (edits.has(i)) parts.push(line(indices(i).map(j=>raw[j]),'white',4,'stroke-dasharray="9 10"'))
     parts.push(line([2,1,0,3,4,5].map(j => points[base+j]),color,10))
     for (const p of points.slice(base,base+6)) parts.push(dot(p,9,color))
     if (!enabled) continue
@@ -49,7 +49,7 @@ function draw() {
     $(key+'Ref').textContent = edits.has(i) ? '原本 '+jointAngle(raw,i)+'°' : ''
   }
   $('pose').innerHTML = parts.join('')
-  $('mode').textContent = edits.size ? '模擬 · 虛線為原位' : '實片追蹤'
+  $('mode').textContent = edits.size ? source+' · 模擬' : source
   $('mode').classList.toggle('edit',!!edits.size)
   $('seek').value = frame
   $('cursor').setAttribute('x',896*frame/(frames.length-1))
@@ -82,23 +82,23 @@ function setup(data, rate) {
     $('activity').textContent = '未能辨識'
     return
   }
-  const squat = result.kind === 'squat'
-  $('activity').textContent = '自動辨識 · '+(squat ? '深蹲' : '掌上壓')
+  const [name,metric,part] = activities[result.kind]
+  $('activity').textContent = '自動辨識 · '+name
   // Fit the full clip with a uniform scale only after classification.
   const points = data.flat()
   const xs = points.map(p=>p[0]), ys = points.map(p=>p[1])
   const cx = (Math.min(...xs)+Math.max(...xs))/2
   const bottom = Math.max(...ys)
-  const scale = Math.min(462/(Math.max(...xs)-Math.min(...xs)),570/(bottom-Math.min(...ys)))
+  const scale = Math.min(462/(Math.max(...xs)-Math.min(...xs)),535/(bottom-Math.min(...ys)))
   frames = data.map(f=>f.map(([x,y])=>[640+(x-cx)*scale,625+(y-bottom)*scale]))
   initial = frame = Math.floor(frames.length*.6)
   $('seek').max = frames.length-1
-  active = sides.map(side=>({...side,joint:side.base+(squat?4:1),enabled:result.sides.has(side.base)}))
+  active = sides.map(side=>({...side,joint:side.base+metric,enabled:result.sides.has(side.base)}))
   $('chart').innerHTML = active.filter(s=>s.enabled).map(({joint,color}) =>
-    line(frames.map((f,j) => [896*j/(frames.length-1),4+(180-jointAngle(f,joint))*.55]),color,3)
+    line(frames.map((f,j) => [896*j/(frames.length-1),4+(180-jointAngle(f,joint))*.4]),color,3)
   ).join('')+'<rect id="cursor" width="2" height="80" fill="white"/>'
   for (const {handle,joint,key,enabled} of active) {
-    const label = (key==='r'?'右':'左')+(squat?'膝':'肘')
+    const label = (key==='r'?'右':'左')+part
     $(key+'Label').textContent = label
     handle.setAttribute('aria-label',label+'，用方向鍵移動')
     handle.setAttribute('visibility',enabled?'visible':'hidden')
@@ -146,7 +146,10 @@ function setup(data, rate) {
   $('play').disabled = $('seek').disabled = false
 }
 
-const clips = [['/squat.json',25],['/second.json',30]]
+const clips = [
+  ['/squat.json',25], ['/second.json',30],
+  ...syntheticPoses().map(data=>[data,30]), ['/third.json',30000/1001]
+]
 async function loadClip(index) {
   pause()
   edits.clear()
@@ -165,10 +168,11 @@ async function loadClip(index) {
   for (const id of ['next','play','reset','seek','trail']) $(id).disabled = true
   $('trail').checked = true
   $('seek').value = 0
-  const [url,rate] = clips[index]
+  const [input,rate] = clips[index]
+  source = Array.isArray(input) ? '合成骨架' : '實片追蹤'
   try {
-    const response = await fetch(url)
-    setup(await response.json(),rate)
+    const data = Array.isArray(input) ? input : await (await fetch(input)).json()
+    setup(data,rate)
     if (!$('play').disabled) $('reset').disabled = $('trail').disabled = false
   } catch {
     $('activity').textContent = '載入失敗'

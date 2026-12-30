@@ -18,4 +18,16 @@ unknown(a.concat(b))
 const spike = a.map(s=>({...s,points:a[0].points}))
 spike[25] = a[180]
 unknown(spike)
+const [curl,lunge,press] = require('./poses')().map(data=>samples(data,30))
+const jack = samples(require('./third.json'),30000/1001)
+for (const [clip,name] of [[curl,'bicepCurl'],[lunge,'lunge'],[press,'press'],[jack,'jack']]) {
+  assert.equal(identify(clip).kind,name)
+  assert.equal(identify(clip.map(v=>({...v,points:v.points.map(([x,y])=>[300-x*2,y*2])}))).kind,name)
+  unknown(clip.map(v=>({...v,points:clip[0].points})))
+  unknown(clip.map(v=>({...v,points:[]})))
+}
+unknown(press.slice(0,31)) // single lift into overhead stance
+unknown(curl.concat(press))
+unknown(jack.map(v=>({...v,points:v.points.map((p,i)=>i%6===5?jack[0].points[i]:p)})))
+unknown(jack.map(v=>({...v,points:v.points.map((p,i)=>i%6<3?jack[0].points[i]:p)})))
 console.log('activity PASS')
