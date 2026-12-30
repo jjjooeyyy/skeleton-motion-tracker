@@ -35,7 +35,7 @@ def _shared_lib_filename() -> str:
 class BuildFFILibrary(build_ext):
     """Compile the zero-dependency C++17 TrackerCore + FFI bridge into a ctypes shared library."""
 
-    def run(self) -> None:
+    def build_extensions(self) -> None:
         self._build_ffi()
 
     def _build_ffi(self) -> None:
