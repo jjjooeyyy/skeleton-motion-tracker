@@ -24,6 +24,7 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 | Python Binding (`pip`) | [`bindings/python`](bindings/python/README.md) | Zero-runtime-dependency `ctypes` package wrapping the C++17 FFI (`SubjectTracker`, `ActivityDetector`, `RepCounter`, `KinematicsAnalyzer`) for YOLO-Pose / MediaPipe / MMPose workflows. |
 | WebAssembly / npm Binding | [`bindings/wasm`](bindings/wasm/README.md) | Single-file ESM + TypeScript WebAssembly wrapper (`loadTrackerCore`) compiling the same C++17 core for browsers, Web Workers, and Node.js. |
 | Static Interactive Demo | [`docs/demo/`](docs/demo/index.html) | Zero-backend 6/6 real-clip skeleton playback, auto activity detection, `suspectBends` gaps, drag-to-simulate angles. |
+| Cross-Sport Showcases & Adapters | [`Examples/SportsShowcase`](Examples/SportsShowcase/README.md) | Offline Python examples for basketball jump shots, 60 fps golf swings, barbell deadlift path + custom JSON rule, SVG/HTML visual dashboard, and YOLO-Pose / MediaPipe / Apple Vision adapters. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
 
 ## Interactive Demo (Static / GitHub Pages Ready)
@@ -143,6 +144,19 @@ let k = kin.update(result, interior: interior)
 - **C / C++17**: `st_kinematics_init(&analyzer, nullptr); STKinematicsState k = st_kinematics_update(&analyzer, &sample, acquired);`
 - **Python**: `with KinematicsAnalyzer() as kin: k = kin.update(track)`
 - **WebAssembly / JS**: `const kin = new KinematicsAnalyzer(); const k = kin.update(track);`
+
+### Cross-Sport Showcases & Upstream Detector Adapters (`Examples/SportsShowcase/`)
+
+See [`Examples/SportsShowcase/README.md`](Examples/SportsShowcase/README.md) for runnable zero-dependency Python showcases demonstrating non-fitness sports & equipment trajectories on top of `SubjectTracker`, `KinematicsAnalyzer`, and custom JSON `RepRuleSpec` rules—plus drop-in keypoint adapters (`from_coco17` for YOLO-Pose / RTMPose / MoveNet, `from_mediapipe33`, `from_apple_vision`):
+
+```sh
+python3 Examples/SportsShowcase/run_showcase.py --html /tmp/sports-showcase.html
+python3 -m unittest discover -s Examples/SportsShowcase -p 'test_*.py' -v
+```
+
+- **Basketball Jump-Shot** (`basketball_jump_shot.py`): multi-person lock through a closing defender, jump flight time & height (`g * t^2 / 8`), peak elbow release velocity (`deg/s`), and honest `suspectBends` velocity withholding.
+- **Golf Swing** (`golf_swing.py`): 60 fps backswing-to-impact lateral CoM weight transfer, peak trail-elbow angular velocity, bilateral symmetry curve, and 0 false jumps.
+- **Barbell Deadlift** (`barbell_deadlift.py`): loads `Examples/MotionRules/deadlift.json`, measures 2D bar-path drift vs. vertical travel, resists a background passerby, and verifies 0 phantom reps under knee occlusion.
 
 ### Python Package (`pip`, zero runtime dependencies)
 

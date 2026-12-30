@@ -117,6 +117,7 @@ jobs:
             LIB_PATH="$PWD/build/libtracker_core_ffi.so"
           fi
           SKELETON_TRACKER_LIB="$LIB_PATH" PYTHONPATH="$PWD/bindings/python" python3 -m unittest discover -s bindings/python/tests -v
+          SKELETON_TRACKER_LIB="$LIB_PATH" PYTHONPATH="$PWD/bindings/python" python3 -m unittest discover -s Examples/SportsShowcase -p 'test_*.py' -v
       - name: Verify pip install build and standalone tests
         run: |
           python3 -m venv "$RUNNER_TEMP/smt-venv"
@@ -124,6 +125,7 @@ jobs:
           "$RUNNER_TEMP/smt-venv/bin/pip" install --no-build-isolation --no-deps ./bindings/python
           rm -rf build
           "$RUNNER_TEMP/smt-venv/bin/python" -m unittest discover -s bindings/python/tests -v
+          "$RUNNER_TEMP/smt-venv/bin/python" -m unittest discover -s Examples/SportsShowcase -p 'test_*.py' -v
 
   wasm:
     name: WebAssembly & npm (Linux)
