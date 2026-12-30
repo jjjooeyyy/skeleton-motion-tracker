@@ -78,6 +78,123 @@ export const RepPhase = Object.freeze({
   RETURNING: 4,
 });
 
+export const RepCombineMode = Object.freeze({
+  MIN: 0,
+  MEAN: 1,
+  MAX: 2,
+});
+
+const JOINT_NAME_MAP = Object.freeze({
+  leftShoulder: Joint.LEFT_SHOULDER,
+  leftElbow: Joint.LEFT_ELBOW,
+  leftWrist: Joint.LEFT_WRIST,
+  leftHip: Joint.LEFT_HIP,
+  leftKnee: Joint.LEFT_KNEE,
+  leftAnkle: Joint.LEFT_ANKLE,
+  rightShoulder: Joint.RIGHT_SHOULDER,
+  rightElbow: Joint.RIGHT_ELBOW,
+  rightWrist: Joint.RIGHT_WRIST,
+  rightHip: Joint.RIGHT_HIP,
+  rightKnee: Joint.RIGHT_KNEE,
+  rightAnkle: Joint.RIGHT_ANKLE,
+  nose: Joint.NOSE,
+  neck: Joint.NECK,
+  root: Joint.ROOT,
+  leftEye: Joint.LEFT_EYE,
+  rightEye: Joint.RIGHT_EYE,
+  leftEar: Joint.LEFT_EAR,
+  rightEar: Joint.RIGHT_EAR,
+});
+
+const COMBINE_NAME_MAP = Object.freeze({
+  min: RepCombineMode.MIN,
+  mean: RepCombineMode.MEAN,
+  max: RepCombineMode.MAX,
+});
+
+function parseJointRef(v) {
+  if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < JOINT_COUNT) return v;
+  if (typeof v === "string") {
+    if (Object.prototype.hasOwnProperty.call(JOINT_NAME_MAP, v)) return JOINT_NAME_MAP[v];
+    const upper = v.toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(Joint, upper)) return Joint[upper];
+  }
+  throw new RangeError(`Unknown joint reference: ${String(v)}`);
+}
+
+function parseTriplet(triplet) {
+  if (triplet == null) return [JOINT_COUNT, JOINT_COUNT, JOINT_COUNT];
+  if (!Array.isArray(triplet) || triplet.length !== 3) {
+    throw new RangeError("Joint triplet must be an array of 3 joints");
+  }
+  return [parseJointRef(triplet[0]), parseJointRef(triplet[1]), parseJointRef(triplet[2])];
+}
+
+function parseSuspectList(list) {
+  if (list == null) return 0;
+  if (typeof list === "number") return list >>> 0;
+  let mask = 0;
+  for (const item of list) {
+    const j = parseJointRef(item);
+    if (j >= 0 && j < JOINT_COUNT) mask |= 1 << j;
+  }
+  return mask >>> 0;
+}
+
+function parseSideMask(sides) {
+  if (sides == null) return 0;
+  if (typeof sides === "number") return (sides & ActivitySide.BOTH) >>> 0;
+  let mask = 0;
+  for (const item of sides) {
+    const s = String(item).toLowerCase();
+    if (s === "left") mask |= ActivitySide.LEFT;
+    else if (s === "right") mask |= ActivitySide.RIGHT;
+    else if (s === "both") mask |= ActivitySide.BOTH;
+    else throw new RangeError(`Unknown side: ${String(item)}`);
+  }
+  return mask >>> 0;
+}
+
+function packRuleSpec(rule) {
+  if (!rule || typeof rule !== "object") throw new RangeError("RepRuleSpec must be an object");
+  const left = parseTriplet(rule.leftTriplet ?? rule.left_triplet ?? null);
+  const right = parseTriplet(rule.rightTriplet ?? rule.right_triplet ?? null);
+  const leftSuspect = parseSuspectList(rule.leftSuspectJoints ?? rule.left_suspect_joints ?? null);
+  const rightSuspect = parseSuspectList(rule.rightSuspectJoints ?? rule.right_suspect_joints ?? null);
+  const inverted = rule.inverted ? 1 : 0;
+  const ready = Number(rule.readyAngleDeg ?? rule.ready_angle_deg);
+  const enterRaw = rule.enterApproachDeg ?? rule.enter_approach_deg;
+  const peak = Number(rule.peakAngleDeg ?? rule.peak_angle_deg);
+  const exitRaw = rule.exitPeakDeg ?? rule.exit_peak_deg;
+  const minRom = Number(rule.minRomDeg ?? rule.min_rom_deg ?? 0);
+  const rawCombine = rule.combineMode ?? rule.combine_mode ?? RepCombineMode.MIN;
+  let combineMode;
+  if (typeof rawCombine === "number") {
+    combineMode = rawCombine | 0;
+  } else {
+    const key = String(rawCombine).toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(COMBINE_NAME_MAP, key)) {
+      throw new RangeError(`Unknown combineMode: ${String(rawCombine)}`);
+    }
+    combineMode = COMBINE_NAME_MAP[key];
+  }
+  const allowedSides = parseSideMask(rule.allowedSides ?? rule.allowed_sides ?? null);
+  return {
+    joints6: Uint32Array.from([...left, ...right]),
+    suspect2: Uint32Array.from([leftSuspect, rightSuspect]),
+    inverted,
+    angles5: Float64Array.from([
+      ready,
+      enterRaw == null ? Number.NaN : Number(enterRaw),
+      peak,
+      exitRaw == null ? Number.NaN : Number(exitRaw),
+      minRom,
+    ]),
+    combineMode,
+    allowedSides,
+  };
+}
+
 function optNumber(v) {
   return Number.isFinite(v) ? v : null;
 }
@@ -188,6 +305,80 @@ export async function loadTrackerCore(moduleFactory) {
 
   function lossGrace() {
     return wasm._st_ffi_loss_grace();
+  }
+
+  function withPackedRule(rule, fn) {
+    const packed = packRuleSpec(rule);
+    const jointsPtr = alloc(6 * 4);
+    const suspectPtr = alloc(2 * 4);
+    const anglesPtr = alloc(5 * 8);
+    try {
+      wasm.HEAPU32.set(packed.joints6, jointsPtr >> 2);
+      wasm.HEAPU32.set(packed.suspect2, suspectPtr >> 2);
+      wasm.HEAPF64.set(packed.angles5, anglesPtr >> 3);
+      return fn(jointsPtr, suspectPtr, packed.inverted, anglesPtr, packed.combineMode, packed.allowedSides);
+    } finally {
+      wasm._free(jointsPtr);
+      wasm._free(suspectPtr);
+      wasm._free(anglesPtr);
+    }
+  }
+
+  function validateRepRule(rule) {
+    try {
+      return withPackedRule(rule, (j, s, inv, a, cm, sides) =>
+        wasm._st_ffi_rep_validate_rule(j, s, inv, a, cm, sides) !== 0,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function repRuleForActivity(activity) {
+    const jointsPtr = alloc(6 * 4);
+    const suspectPtr = alloc(2 * 4);
+    const invPtr = alloc(4);
+    const anglesPtr = alloc(5 * 8);
+    const cmPtr = alloc(4);
+    const sidesPtr = alloc(4);
+    try {
+      const ok = wasm._st_ffi_rep_rule_for_activity(
+        activity,
+        jointsPtr,
+        suspectPtr,
+        invPtr,
+        anglesPtr,
+        cmPtr,
+        sidesPtr,
+      );
+      if (!ok) return null;
+      const ju = jointsPtr >> 2;
+      const su = suspectPtr >> 2;
+      const ad = anglesPtr >> 3;
+      const leftA = wasm.HEAPU32[ju + 0];
+      const rightA = wasm.HEAPU32[ju + 3];
+      return {
+        leftTriplet: leftA < JOINT_COUNT ? [leftA, wasm.HEAPU32[ju + 1], wasm.HEAPU32[ju + 2]] : null,
+        rightTriplet: rightA < JOINT_COUNT ? [rightA, wasm.HEAPU32[ju + 4], wasm.HEAPU32[ju + 5]] : null,
+        leftSuspectJoints: maskToJoints(wasm.HEAPU32[su + 0]),
+        rightSuspectJoints: maskToJoints(wasm.HEAPU32[su + 1]),
+        inverted: wasm.HEAP32[invPtr >> 2] !== 0,
+        readyAngleDeg: wasm.HEAPF64[ad + 0],
+        enterApproachDeg: optNumber(wasm.HEAPF64[ad + 1]),
+        peakAngleDeg: wasm.HEAPF64[ad + 2],
+        exitPeakDeg: optNumber(wasm.HEAPF64[ad + 3]),
+        minRomDeg: wasm.HEAPF64[ad + 4],
+        combineMode: wasm.HEAP32[cmPtr >> 2],
+        allowedSides: wasm.HEAPU32[sidesPtr >> 2],
+      };
+    } finally {
+      wasm._free(jointsPtr);
+      wasm._free(suspectPtr);
+      wasm._free(invPtr);
+      wasm._free(anglesPtr);
+      wasm._free(cmPtr);
+      wasm._free(sidesPtr);
+    }
   }
 
   function classifyActivity(frames, options = {}) {
@@ -421,6 +612,38 @@ export async function loadTrackerCore(moduleFactory) {
       repFinalizer?.register(this, this._handle, this);
     }
 
+    static fromRule(
+      rule,
+      {
+        maxGap = 0.15,
+        maxOcclusionDuration = 0.50,
+        minRepDuration = 0.35,
+        minDwellFrames = 3,
+        allowedSides = ActivitySide.NONE,
+      } = {},
+    ) {
+      const handle = withPackedRule(rule, (j, s, inv, a, cm, ruleSides) =>
+        wasm._st_ffi_rep_create_custom(
+          j,
+          s,
+          inv,
+          a,
+          cm,
+          ruleSides,
+          maxGap,
+          maxOcclusionDuration,
+          minRepDuration,
+          minDwellFrames,
+          allowedSides,
+        ),
+      );
+      if (!handle) throw new RangeError("Invalid RepRuleSpec");
+      const inst = Object.create(RepCounter.prototype);
+      inst._handle = handle;
+      repFinalizer?.register(inst, handle, inst);
+      return inst;
+    }
+
     dispose() {
       if (this._handle) {
         repFinalizer?.unregister(this);
@@ -437,6 +660,14 @@ export async function loadTrackerCore(moduleFactory) {
     setActivity(activity) {
       if (!this._handle) throw new Error("RepCounter has been disposed");
       wasm._st_ffi_rep_set_activity(this._handle, activity);
+    }
+
+    setCustomRule(rule) {
+      if (!this._handle) throw new Error("RepCounter has been disposed");
+      const ok = withPackedRule(rule, (j, s, inv, a, cm, ruleSides) =>
+        wasm._st_ffi_rep_set_custom_rule(this._handle, j, s, inv, a, cm, ruleSides),
+      );
+      if (!ok) throw new RangeError("Invalid RepRuleSpec");
     }
 
     update(result, { activity } = {}) {
@@ -505,6 +736,8 @@ export async function loadTrackerCore(moduleFactory) {
     ActivityDetector,
     RepCounter,
     classifyActivity,
+    validateRepRule,
+    repRuleForActivity,
     lossGrace,
     Joint,
     Landmark,
@@ -513,5 +746,6 @@ export async function loadTrackerCore(moduleFactory) {
     ActivityKind,
     ActivitySide,
     RepPhase,
+    RepCombineMode,
   };
 }

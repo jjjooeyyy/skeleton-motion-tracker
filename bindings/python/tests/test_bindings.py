@@ -13,8 +13,10 @@ from skeleton_motion_tracker import (
     Joint,
     Landmark,
     Region,
+    RepCombineMode,
     RepCounter,
     RepPhase,
+    RepRuleSpec,
     Sample,
     SubjectTracker,
     TrackingState,
@@ -24,6 +26,7 @@ from skeleton_motion_tracker import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WEB_DIR = REPO_ROOT / "Tools" / "TrackerWeb"
+RULES_DIR = REPO_ROOT / "Examples" / "MotionRules"
 
 
 def load_fixture(
@@ -228,6 +231,95 @@ class PythonBindingsTest(unittest.TestCase):
             self.assertEqual(last_explicit.reps, 2)
             assert last_auto.last_rep_min_angle_deg is not None
             self.assertLess(last_auto.last_rep_min_angle_deg, 65.0)
+
+    def test_custom_json_motion_rules_and_occlusion_suppression(self) -> None:
+        def make_triplet_frame(
+            timestamp: float,
+            left: tuple[Joint, Joint, Joint],
+            left_deg: float,
+            right: tuple[Joint, Joint, Joint],
+            right_deg: float,
+        ) -> Frame:
+            joints: dict[Joint, Sample] = {}
+            for triplet, bx, deg in ((left, 0.35, left_deg), (right, 0.65, right_deg)):
+                by = 0.50
+                rad = math.radians(deg)
+                joints[triplet[0]] = Sample(bx, by - 0.20, 0.95)
+                joints[triplet[1]] = Sample(bx, by, 0.95)
+                joints[triplet[2]] = Sample(
+                    bx + 0.20 * math.sin(rad), by - 0.20 * math.cos(rad), 0.95
+                )
+            return Frame(width=1000.0, height=1000.0, timestamp=timestamp, joints=joints)
+
+        cases = [
+            ("pull_up.json", 165.0, 55.0, [Joint.LEFT_ELBOW, Joint.RIGHT_ELBOW]),
+            ("deadlift.json", 95.0, 175.0, [Joint.LEFT_KNEE, Joint.RIGHT_KNEE]),
+            ("lateral_raise.json", 15.0, 90.0, [Joint.LEFT_ELBOW, Joint.RIGHT_ELBOW]),
+            ("sit_up.json", 150.0, 65.0, [Joint.LEFT_KNEE, Joint.RIGHT_KNEE]),
+        ]
+
+        for filename, ready_deg, peak_deg, suspect_joints in cases:
+            with self.subTest(rule=filename):
+                rule = RepRuleSpec.from_json(RULES_DIR / filename)
+                self.assertTrue(rule.validate())
+                round_tripped = RepRuleSpec.from_json(rule.to_json())
+                self.assertEqual(round_tripped, rule)
+                assert rule.left_triplet is not None and rule.right_triplet is not None
+
+                with RepCounter.from_rule(rule) as counter:
+                    last = None
+                    for i in range(45):
+                        if 10 <= i < 15:
+                            deg = ready_deg + ((i - 9) / 6.0) * (peak_deg - ready_deg)
+                        elif 15 <= i < 25:
+                            deg = peak_deg
+                        elif 25 <= i < 30:
+                            deg = peak_deg + ((i - 24) / 6.0) * (ready_deg - peak_deg)
+                        else:
+                            deg = ready_deg
+                        frame = make_triplet_frame(
+                            i / 30.0, rule.left_triplet, deg, rule.right_triplet, deg
+                        )
+                        last = counter.update_frame(frame, lock_id=1, acquired=(i == 0))
+                    assert last is not None
+                    self.assertEqual(last.reps, 1)
+                    self.assertEqual(last.phase, RepPhase.READY)
+
+                    # Reset keeps custom rule; occluded fake peak must count 0 ghost reps.
+                    counter.reset()
+                    saw_occluded = False
+                    for i in range(45):
+                        fake_peak = 12 <= i < 26
+                        deg = peak_deg if fake_peak else ready_deg
+                        frame = make_triplet_frame(
+                            i / 30.0, rule.left_triplet, deg, rule.right_triplet, deg
+                        )
+                        last = counter.update_frame(
+                            frame,
+                            lock_id=1,
+                            suspect_bends=suspect_joints if fake_peak else 0,
+                            acquired=(i == 0),
+                        )
+                        if fake_peak and last.is_occluded and last.active_angle_deg is None:
+                            saw_occluded = True
+                    assert last is not None
+                    self.assertEqual(last.reps, 0)
+                    self.assertTrue(saw_occluded)
+
+        # Inspect built-in squat preset & reject invalid rule.
+        squat_rule = RepRuleSpec.for_activity(ActivityKind.SQUAT)
+        self.assertTrue(squat_rule.validate())
+        self.assertEqual(squat_rule.combine_mode, RepCombineMode.MIN)
+
+        bad_rule = RepRuleSpec(
+            ready_angle_deg=70.0,
+            peak_angle_deg=150.0,
+            left_triplet=(Joint.LEFT_SHOULDER, Joint.LEFT_ELBOW, Joint.LEFT_WRIST),
+            inverted=False,
+        )
+        self.assertFalse(bad_rule.validate())
+        with self.assertRaises(ValueError):
+            RepCounter.from_rule(bad_rule)
 
 
 if __name__ == "__main__":

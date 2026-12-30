@@ -1,0 +1,16 @@
+{
+  "name": "deadlift",
+  "description": "Deadlift tracked via bilateral hip extension from hinged setup to standing lockout.",
+  "leftTriplet": ["leftShoulder", "leftHip", "leftKnee"],
+  "rightTriplet": ["rightShoulder", "rightHip", "rightKnee"],
+  "leftSuspectJoints": ["leftKnee"],
+  "rightSuspectJoints": ["rightKnee"],
+  "inverted": true,
+  "readyAngleDeg": 110,
+  "enterApproachDeg": 130,
+  "peakAngleDeg": 160,
+  "exitPeakDeg": 140,
+  "minRomDeg": 40,
+  "combineMode": "mean",
+  "allowedSides": ["left", "right"]
+}

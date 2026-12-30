@@ -15,34 +15,159 @@ constexpr double kDefaultMinRepDuration = 0.35;
 constexpr unsigned kDefaultMinDwellFrames = 3u;
 constexpr uint32_t kBothSides = ST_ACTIVITY_SIDE_LEFT | ST_ACTIVITY_SIDE_RIGHT;
 
-struct ExerciseSpec {
-    unsigned primaryLandmark; // ST_KNEE, ST_ELBOW, ST_SHOULDER
-    int polarity;             // -1: ready HIGH -> peak LOW -> ready HIGH; +1: ready LOW -> peak HIGH -> ready LOW
-    double readyAngle;
-    double peakAngle;
-    bool useMinWhenBoth;      // true: min(L, R) for flexion; false: mean(L, R) for bilateral overhead
-    bool checkElbowSuspectToo;
-};
+inline double quietNaN() {
+    return std::numeric_limits<double>::quiet_NaN();
+}
 
-bool specFor(STActivityKind kind, ExerciseSpec &out) {
+bool isSideDisabled(uint32_t a, uint32_t b, uint32_t c) {
+    return a >= ST_JOINT_COUNT && b >= ST_JOINT_COUNT && c >= ST_JOINT_COUNT;
+}
+
+bool isValidTriplet(uint32_t a, uint32_t b, uint32_t c) {
+    return a < ST_JOINT_COUNT && b < ST_JOINT_COUNT && c < ST_JOINT_COUNT &&
+           a != b && b != c && a != c;
+}
+
+bool normalizeRule(const STRepRuleSpec &in, STRepRuleSpec &out) {
+    const bool leftDisabled = isSideDisabled(in.leftA, in.leftB, in.leftC);
+    const bool rightDisabled = isSideDisabled(in.rightA, in.rightB, in.rightC);
+    const bool leftValid = !leftDisabled && isValidTriplet(in.leftA, in.leftB, in.leftC);
+    const bool rightValid = !rightDisabled && isValidTriplet(in.rightA, in.rightB, in.rightC);
+
+    if ((!leftDisabled && !leftValid) || (!rightDisabled && !rightValid)) return false;
+    if (!leftValid && !rightValid) return false;
+
+    if (in.inverted != 0 && in.inverted != 1) return false;
+    if (in.combineMode < ST_REP_COMBINE_MIN || in.combineMode > ST_REP_COMBINE_MAX) return false;
+
+    if (!std::isfinite(in.readyAngleDeg) || !std::isfinite(in.peakAngleDeg) ||
+        !std::isfinite(in.minRomDeg)) {
+        return false;
+    }
+    if (in.readyAngleDeg < 0.0 || in.readyAngleDeg > 180.0 ||
+        in.peakAngleDeg < 0.0 || in.peakAngleDeg > 180.0 ||
+        in.minRomDeg < 0.0 || in.minRomDeg > 180.0) {
+        return false;
+    }
+
+    const double mid = 0.5 * (in.readyAngleDeg + in.peakAngleDeg);
+    const double enter = std::isnan(in.enterApproachDeg) ? mid : in.enterApproachDeg;
+    const double exit = std::isnan(in.exitPeakDeg) ? mid : in.exitPeakDeg;
+    if (!std::isfinite(enter) || !std::isfinite(exit) ||
+        enter < 0.0 || enter > 180.0 || exit < 0.0 || exit > 180.0) {
+        return false;
+    }
+
+    if (in.inverted == 0) {
+        if (!(in.readyAngleDeg > in.peakAngleDeg + 1e-6)) return false;
+        if (enter > in.readyAngleDeg || enter < in.peakAngleDeg) return false;
+        if (exit > in.readyAngleDeg || exit < in.peakAngleDeg) return false;
+    } else {
+        if (!(in.peakAngleDeg > in.readyAngleDeg + 1e-6)) return false;
+        if (enter < in.readyAngleDeg || enter > in.peakAngleDeg) return false;
+        if (exit < in.readyAngleDeg || exit > in.peakAngleDeg) return false;
+    }
+
+    const uint32_t enabledSides = (leftValid ? ST_ACTIVITY_SIDE_LEFT : 0u) |
+                                  (rightValid ? ST_ACTIVITY_SIDE_RIGHT : 0u);
+    const uint32_t reqSides = in.allowedSides & kBothSides;
+    if (reqSides != 0u && (enabledSides & reqSides) == 0u) return false;
+
+    out = in;
+    if (leftDisabled) {
+        out.leftA = ST_JOINT_COUNT;
+        out.leftB = ST_JOINT_COUNT;
+        out.leftC = ST_JOINT_COUNT;
+        out.leftSuspectMask = 0u;
+    } else {
+        out.leftSuspectMask &= ((1u << kLimbJoints) - 1u);
+    }
+    if (rightDisabled) {
+        out.rightA = ST_JOINT_COUNT;
+        out.rightB = ST_JOINT_COUNT;
+        out.rightC = ST_JOINT_COUNT;
+        out.rightSuspectMask = 0u;
+    } else {
+        out.rightSuspectMask &= ((1u << kLimbJoints) - 1u);
+    }
+    out.enterApproachDeg = enter;
+    out.exitPeakDeg = exit;
+    out.allowedSides = reqSides;
+    return true;
+}
+
+bool rulesEqual(const STRepRuleSpec &a, const STRepRuleSpec &b) {
+    return a.leftA == b.leftA && a.leftB == b.leftB && a.leftC == b.leftC &&
+           a.rightA == b.rightA && a.rightB == b.rightB && a.rightC == b.rightC &&
+           a.leftSuspectMask == b.leftSuspectMask && a.rightSuspectMask == b.rightSuspectMask &&
+           a.inverted == b.inverted &&
+           a.readyAngleDeg == b.readyAngleDeg &&
+           a.enterApproachDeg == b.enterApproachDeg &&
+           a.peakAngleDeg == b.peakAngleDeg &&
+           a.exitPeakDeg == b.exitPeakDeg &&
+           a.minRomDeg == b.minRomDeg &&
+           a.combineMode == b.combineMode &&
+           a.allowedSides == b.allowedSides;
+}
+
+bool builtInRuleFor(STActivityKind kind, STRepRuleSpec &out) {
+    const unsigned L = 0u;
+    const unsigned R = ST_LANDMARK_COUNT;
     switch (kind) {
     case ST_ACTIVITY_SQUAT:
-        out = ExerciseSpec{ST_KNEE, -1, 150.0, 110.0, true, false};
+        out = STRepRuleSpec{
+            L + ST_HIP, L + ST_KNEE, L + ST_ANKLE,
+            R + ST_HIP, R + ST_KNEE, R + ST_ANKLE,
+            1u << (L + ST_KNEE), 1u << (R + ST_KNEE),
+            0, 150.0, 130.0, 110.0, 130.0, 0.0,
+            ST_REP_COMBINE_MIN, 0u
+        };
         return true;
     case ST_ACTIVITY_PUSH_UP:
-        out = ExerciseSpec{ST_ELBOW, -1, 145.0, 110.0, true, false};
+        out = STRepRuleSpec{
+            L + ST_SHOULDER, L + ST_ELBOW, L + ST_WRIST,
+            R + ST_SHOULDER, R + ST_ELBOW, R + ST_WRIST,
+            1u << (L + ST_ELBOW), 1u << (R + ST_ELBOW),
+            0, 145.0, 127.5, 110.0, 127.5, 0.0,
+            ST_REP_COMBINE_MIN, 0u
+        };
         return true;
     case ST_ACTIVITY_LUNGE:
-        out = ExerciseSpec{ST_KNEE, -1, 150.0, 110.0, true, false};
+        out = STRepRuleSpec{
+            L + ST_HIP, L + ST_KNEE, L + ST_ANKLE,
+            R + ST_HIP, R + ST_KNEE, R + ST_ANKLE,
+            1u << (L + ST_KNEE), 1u << (R + ST_KNEE),
+            0, 150.0, 130.0, 110.0, 130.0, 0.0,
+            ST_REP_COMBINE_MIN, 0u
+        };
         return true;
     case ST_ACTIVITY_BICEP_CURL:
-        out = ExerciseSpec{ST_ELBOW, -1, 140.0, 75.0, true, false};
+        out = STRepRuleSpec{
+            L + ST_SHOULDER, L + ST_ELBOW, L + ST_WRIST,
+            R + ST_SHOULDER, R + ST_ELBOW, R + ST_WRIST,
+            1u << (L + ST_ELBOW), 1u << (R + ST_ELBOW),
+            0, 140.0, 107.5, 75.0, 107.5, 0.0,
+            ST_REP_COMBINE_MIN, 0u
+        };
         return true;
     case ST_ACTIVITY_SHOULDER_PRESS:
-        out = ExerciseSpec{ST_ELBOW, +1, 75.0, 145.0, false, false};
+        out = STRepRuleSpec{
+            L + ST_SHOULDER, L + ST_ELBOW, L + ST_WRIST,
+            R + ST_SHOULDER, R + ST_ELBOW, R + ST_WRIST,
+            1u << (L + ST_ELBOW), 1u << (R + ST_ELBOW),
+            1, 75.0, 110.0, 145.0, 110.0, 0.0,
+            ST_REP_COMBINE_MEAN, 0u
+        };
         return true;
     case ST_ACTIVITY_JUMPING_JACK:
-        out = ExerciseSpec{ST_SHOULDER, +1, 45.0, 110.0, false, true};
+        out = STRepRuleSpec{
+            L + ST_HIP, L + ST_SHOULDER, L + ST_ELBOW,
+            R + ST_HIP, R + ST_SHOULDER, R + ST_ELBOW,
+            (1u << (L + ST_SHOULDER)) | (1u << (L + ST_ELBOW)),
+            (1u << (R + ST_SHOULDER)) | (1u << (R + ST_ELBOW)),
+            1, 45.0, 77.5, 110.0, 77.5, 0.0,
+            ST_REP_COMBINE_MEAN, 0u
+        };
         return true;
     default:
         return false;
@@ -66,10 +191,6 @@ STRepConfig sanitizeConfig(const STRepConfig *config) {
     }
     out.allowedSides = config->allowedSides & kBothSides;
     return out;
-}
-
-inline double quietNaN() {
-    return std::numeric_limits<double>::quiet_NaN();
 }
 
 void clearLastRepStats(STRepCounter *counter) {
@@ -108,27 +229,13 @@ STRepState makeState(const STRepCounter *counter, bool justCompleted, bool isOcc
     return state;
 }
 
-bool computeSideAngleDeg(const STActivitySample &sample, unsigned base,
-                         const ExerciseSpec &spec, double &outDeg) {
-    const unsigned joint = base + spec.primaryLandmark;
-    if (joint >= kLimbJoints) return false;
+bool computeTripletAngleDeg(const STActivitySample &sample,
+                            uint32_t ia, uint32_t ib, uint32_t ic,
+                            uint32_t ruleSuspectMask, double &outDeg) {
+    if (!isValidTriplet(ia, ib, ic)) return false;
 
     const uint32_t suspectMask = sample.suspectBends & ((1u << kLimbJoints) - 1u);
-    if ((suspectMask & (1u << joint)) != 0u) return false;
-    if (spec.checkElbowSuspectToo && ((suspectMask & (1u << (base + ST_ELBOW))) != 0u)) {
-        return false;
-    }
-
-    unsigned ia = 0u, ib = 0u, ic = 0u;
-    if (spec.primaryLandmark == ST_SHOULDER) {
-        ia = base + ST_HIP;
-        ib = base + ST_SHOULDER;
-        ic = base + ST_ELBOW;
-    } else {
-        ia = joint - 1u;
-        ib = joint;
-        ic = joint + 1u;
-    }
+    if ((suspectMask & ruleSuspectMask) != 0u) return false;
 
     const uint32_t needMask = (1u << ia) | (1u << ib) | (1u << ic);
     if ((sample.frame.present & needMask) != needMask) return false;
@@ -174,26 +281,69 @@ STRepConfig st_rep_default_config(void) {
     };
 }
 
+bool st_rep_rule_for_activity(STActivityKind activity, STRepRuleSpec *out_rule) {
+    if (!out_rule) return false;
+    STRepRuleSpec rule{};
+    if (!builtInRuleFor(activity, rule)) return false;
+    *out_rule = rule;
+    return true;
+}
+
+bool st_rep_validate_rule(const STRepRuleSpec *rule) {
+    if (!rule) return false;
+    STRepRuleSpec normalized{};
+    return normalizeRule(*rule, normalized);
+}
+
 void st_rep_init(STRepCounter *counter, STActivityKind activity, const STRepConfig *config) {
     if (!counter) return;
     std::memset(counter, 0, sizeof(*counter));
     counter->config = sanitizeConfig(config);
     counter->activity = activity;
     counter->lastConcreteActivity = (activity != ST_ACTIVITY_UNKNOWN) ? activity : ST_ACTIVITY_UNKNOWN;
+    counter->hasCustomRule = false;
     counter->phase = ST_REP_PHASE_UNKNOWN;
     clearLastRepStats(counter);
+}
+
+bool st_rep_init_custom(STRepCounter *counter, const STRepRuleSpec *rule, const STRepConfig *config) {
+    if (!counter) return false;
+    st_rep_init(counter, ST_ACTIVITY_UNKNOWN, config);
+    if (!rule) return false;
+    STRepRuleSpec normalized{};
+    if (!normalizeRule(*rule, normalized)) return false;
+    counter->hasCustomRule = true;
+    counter->customRule = normalized;
+    return true;
 }
 
 void st_rep_reset(STRepCounter *counter) {
     if (!counter) return;
     const STRepConfig savedConfig = sanitizeConfig(&counter->config);
     const STActivityKind savedActivity = counter->activity;
-    st_rep_init(counter, savedActivity, &savedConfig);
+    const bool savedHasCustom = counter->hasCustomRule;
+    const STRepRuleSpec savedCustom = counter->customRule;
+    if (savedHasCustom) {
+        st_rep_init_custom(counter, &savedCustom, &savedConfig);
+    } else {
+        st_rep_init(counter, savedActivity, &savedConfig);
+    }
 }
 
 void st_rep_set_activity(STRepCounter *counter, STActivityKind activity) {
     if (!counter) return;
-    if (activity == counter->activity) return;
+    if (!counter->hasCustomRule && activity == counter->activity) return;
+
+    if (counter->hasCustomRule) {
+        counter->hasCustomRule = false;
+        std::memset(&counter->customRule, 0, sizeof(counter->customRule));
+        counter->reps = 0u;
+        clearLastRepStats(counter);
+        counter->activity = activity;
+        counter->lastConcreteActivity = (activity != ST_ACTIVITY_UNKNOWN) ? activity : ST_ACTIVITY_UNKNOWN;
+        abortPartialRep(counter, true);
+        return;
+    }
 
     if (activity == ST_ACTIVITY_UNKNOWN) {
         counter->activity = ST_ACTIVITY_UNKNOWN;
@@ -209,6 +359,23 @@ void st_rep_set_activity(STRepCounter *counter, STActivityKind activity) {
     counter->activity = activity;
     counter->lastConcreteActivity = activity;
     abortPartialRep(counter, true);
+}
+
+bool st_rep_set_custom_rule(STRepCounter *counter, const STRepRuleSpec *rule) {
+    if (!counter || !rule) return false;
+    STRepRuleSpec normalized{};
+    if (!normalizeRule(*rule, normalized)) return false;
+    if (counter->hasCustomRule && rulesEqual(counter->customRule, normalized)) {
+        return true;
+    }
+    counter->hasCustomRule = true;
+    counter->customRule = normalized;
+    counter->activity = ST_ACTIVITY_UNKNOWN;
+    counter->lastConcreteActivity = ST_ACTIVITY_UNKNOWN;
+    counter->reps = 0u;
+    clearLastRepStats(counter);
+    abortPartialRep(counter, true);
+    return true;
 }
 
 STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, bool acquired) {
@@ -253,13 +420,28 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
     counter->lastTimestamp = ts;
     counter->hasLast = true;
 
-    ExerciseSpec spec{};
-    if (!specFor(counter->activity, spec)) {
+    STRepRuleSpec rule{};
+    if (counter->hasCustomRule) {
+        if (!normalizeRule(counter->customRule, rule)) {
+            abortPartialRep(counter, true);
+            return makeState(counter, false, false, quietNaN(), 0u, 0u);
+        }
+    } else if (!builtInRuleFor(counter->activity, rule)) {
         abortPartialRep(counter, true);
         return makeState(counter, false, false, quietNaN(), 0u, 0u);
     }
 
-    const uint32_t allowed = (cfg.allowedSides == 0u) ? kBothSides : (cfg.allowedSides & kBothSides);
+    const bool hasLeftTriplet = isValidTriplet(rule.leftA, rule.leftB, rule.leftC);
+    const bool hasRightTriplet = isValidTriplet(rule.rightA, rule.rightB, rule.rightC);
+    uint32_t allowed = (hasLeftTriplet ? ST_ACTIVITY_SIDE_LEFT : 0u) |
+                       (hasRightTriplet ? ST_ACTIVITY_SIDE_RIGHT : 0u);
+    if (rule.allowedSides != 0u) allowed &= (rule.allowedSides & kBothSides);
+    if (cfg.allowedSides != 0u) allowed &= (cfg.allowedSides & kBothSides);
+    if (allowed == 0u) {
+        abortPartialRep(counter, true);
+        return makeState(counter, false, false, quietNaN(), 0u, 0u);
+    }
+
     bool leftValid = false;
     bool rightValid = false;
     double leftAngle = 0.0;
@@ -267,11 +449,13 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
     uint32_t occludedSides = 0u;
 
     if ((allowed & ST_ACTIVITY_SIDE_LEFT) != 0u) {
-        leftValid = computeSideAngleDeg(*sample, 0u, spec, leftAngle);
+        leftValid = computeTripletAngleDeg(*sample, rule.leftA, rule.leftB, rule.leftC,
+                                           rule.leftSuspectMask, leftAngle);
         if (!leftValid) occludedSides |= ST_ACTIVITY_SIDE_LEFT;
     }
     if ((allowed & ST_ACTIVITY_SIDE_RIGHT) != 0u) {
-        rightValid = computeSideAngleDeg(*sample, ST_LANDMARK_COUNT, spec, rightAngle);
+        rightValid = computeTripletAngleDeg(*sample, rule.rightA, rule.rightB, rule.rightC,
+                                            rule.rightSuspectMask, rightAngle);
         if (!rightValid) occludedSides |= ST_ACTIVITY_SIDE_RIGHT;
     }
 
@@ -292,8 +476,13 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
     double angle = 0.0;
     uint32_t activeSide = 0u;
     if (leftValid && rightValid) {
-        angle = spec.useMinWhenBoth ? std::min(leftAngle, rightAngle)
-                                    : 0.5 * (leftAngle + rightAngle);
+        if (rule.combineMode == ST_REP_COMBINE_MEAN) {
+            angle = 0.5 * (leftAngle + rightAngle);
+        } else if (rule.combineMode == ST_REP_COMBINE_MAX) {
+            angle = std::max(leftAngle, rightAngle);
+        } else {
+            angle = std::min(leftAngle, rightAngle);
+        }
         activeSide = kBothSides;
     } else if (leftValid) {
         angle = leftAngle;
@@ -303,13 +492,28 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
         activeSide = ST_ACTIVITY_SIDE_RIGHT;
     }
 
-    const double mid = 0.5 * (spec.readyAngle + spec.peakAngle);
-    const bool atReady = (spec.polarity < 0) ? (angle >= spec.readyAngle) : (angle <= spec.readyAngle);
-    const bool atPeak = (spec.polarity < 0) ? (angle <= spec.peakAngle) : (angle >= spec.peakAngle);
-    const bool pastMidToPeak = (spec.polarity < 0) ? (angle < mid) : (angle > mid);
-    const bool pastMidToReady = (spec.polarity < 0) ? (angle > mid) : (angle < mid);
+    const bool inverted = (rule.inverted != 0);
+    const bool atReady = !inverted ? (angle >= rule.readyAngleDeg) : (angle <= rule.readyAngleDeg);
+    const bool atPeak = !inverted ? (angle <= rule.peakAngleDeg) : (angle >= rule.peakAngleDeg);
+    const bool pastEnterToPeak = !inverted ? (angle < rule.enterApproachDeg) : (angle > rule.enterApproachDeg);
+    const bool pastExitToReady = !inverted ? (angle > rule.exitPeakDeg) : (angle < rule.exitPeakDeg);
 
     bool justCompleted = false;
+
+    auto tryCompleteRep = [&]() {
+        const double duration = counter->hasRepStart ? (ts - counter->repStartTime) : 0.0;
+        const double rom = counter->repMaxAngle - counter->repMinAngle;
+        if (duration >= cfg.minRepDuration && rom >= rule.minRomDeg) {
+            ++counter->reps;
+            justCompleted = true;
+            counter->lastRepDurationSec = duration;
+            counter->lastRepMinAngleDeg = counter->repMinAngle;
+            counter->lastRepMaxAngleDeg = counter->repMaxAngle;
+        }
+        counter->phase = ST_REP_PHASE_READY;
+        counter->dwellCount = 0u;
+        counter->hasRepStart = false;
+    };
 
     switch (counter->phase) {
     case ST_REP_PHASE_UNKNOWN:
@@ -324,7 +528,7 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
         break;
 
     case ST_REP_PHASE_READY:
-        if (pastMidToPeak || atPeak) {
+        if (pastEnterToPeak || atPeak) {
             counter->phase = ST_REP_PHASE_APPROACHING;
             counter->hasRepStart = true;
             counter->repStartTime = ts;
@@ -358,21 +562,11 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
     case ST_REP_PHASE_PEAK:
         counter->repMinAngle = std::min(counter->repMinAngle, angle);
         counter->repMaxAngle = std::max(counter->repMaxAngle, angle);
-        if (pastMidToReady || atReady) {
+        if (pastExitToReady || atReady) {
             counter->phase = ST_REP_PHASE_RETURNING;
             counter->dwellCount = atReady ? 1u : 0u;
             if (counter->dwellCount >= cfg.minDwellFrames) {
-                const double duration = counter->hasRepStart ? (ts - counter->repStartTime) : 0.0;
-                if (duration >= cfg.minRepDuration) {
-                    ++counter->reps;
-                    justCompleted = true;
-                    counter->lastRepDurationSec = duration;
-                    counter->lastRepMinAngleDeg = counter->repMinAngle;
-                    counter->lastRepMaxAngleDeg = counter->repMaxAngle;
-                }
-                counter->phase = ST_REP_PHASE_READY;
-                counter->dwellCount = 0u;
-                counter->hasRepStart = false;
+                tryCompleteRep();
             }
         }
         break;
@@ -382,17 +576,7 @@ STRepState st_rep_update(STRepCounter *counter, const STActivitySample *sample, 
         counter->repMaxAngle = std::max(counter->repMaxAngle, angle);
         if (atReady) {
             if (++counter->dwellCount >= cfg.minDwellFrames) {
-                const double duration = counter->hasRepStart ? (ts - counter->repStartTime) : 0.0;
-                if (duration >= cfg.minRepDuration) {
-                    ++counter->reps;
-                    justCompleted = true;
-                    counter->lastRepDurationSec = duration;
-                    counter->lastRepMinAngleDeg = counter->repMinAngle;
-                    counter->lastRepMaxAngleDeg = counter->repMaxAngle;
-                }
-                counter->phase = ST_REP_PHASE_READY;
-                counter->dwellCount = 0u;
-                counter->hasRepStart = false;
+                tryCompleteRep();
             }
         } else if (atPeak) {
             counter->phase = ST_REP_PHASE_PEAK;

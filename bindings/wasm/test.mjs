@@ -15,6 +15,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, "../../Tools/TrackerWeb");
+const RULES_DIR = path.resolve(__dirname, "../../Examples/MotionRules");
 
 function loadFixture(filename, fps) {
   const raw = JSON.parse(fs.readFileSync(path.join(WEB_DIR, filename), "utf8"));
@@ -59,7 +60,15 @@ function makeElbowFrame(timestamp, leftDeg, rightDeg, { includeLeft = true, incl
 }
 
 const core = await loadTrackerCore();
-const { SubjectTracker, ActivityDetector, RepCounter, classifyActivity, lossGrace } = core;
+const {
+  SubjectTracker,
+  ActivityDetector,
+  RepCounter,
+  classifyActivity,
+  validateRepRule,
+  repRuleForActivity,
+  lossGrace,
+} = core;
 
 assert.ok(lossGrace() > 0, "lossGrace must be positive");
 
@@ -189,6 +198,95 @@ for (const [filename, fps, expectedKind, expectedReps] of cases) {
   activity.dispose();
   autoReps.dispose();
   explicitReps.dispose();
+}
+
+// 5. Declarative custom motion rules (Examples/MotionRules/*.json) + occlusion suppression
+{
+  const jointNameToId = {
+    leftShoulder: Joint.LEFT_SHOULDER,
+    leftElbow: Joint.LEFT_ELBOW,
+    leftWrist: Joint.LEFT_WRIST,
+    leftHip: Joint.LEFT_HIP,
+    leftKnee: Joint.LEFT_KNEE,
+    leftAnkle: Joint.LEFT_ANKLE,
+    rightShoulder: Joint.RIGHT_SHOULDER,
+    rightElbow: Joint.RIGHT_ELBOW,
+    rightWrist: Joint.RIGHT_WRIST,
+    rightHip: Joint.RIGHT_HIP,
+    rightKnee: Joint.RIGHT_KNEE,
+    rightAnkle: Joint.RIGHT_ANKLE,
+  };
+
+  function makeTripletFrame(timestamp, leftNames, leftDeg, rightNames, rightDeg) {
+    const joints = {};
+    const addSide = (names, bx, deg) => {
+      const by = 0.5;
+      const rad = (deg * Math.PI) / 180;
+      joints[jointNameToId[names[0]]] = { x: bx, y: by - 0.2, confidence: 0.95 };
+      joints[jointNameToId[names[1]]] = { x: bx, y: by, confidence: 0.95 };
+      joints[jointNameToId[names[2]]] = {
+        x: bx + 0.2 * Math.sin(rad),
+        y: by - 0.2 * Math.cos(rad),
+        confidence: 0.95,
+      };
+    };
+    addSide(leftNames, 0.35, leftDeg);
+    addSide(rightNames, 0.65, rightDeg);
+    return { width: 1000, height: 1000, timestamp, joints };
+  }
+
+  const ruleCases = [
+    ["pull_up.json", 165, 55, [Joint.LEFT_ELBOW, Joint.RIGHT_ELBOW]],
+    ["deadlift.json", 95, 175, [Joint.LEFT_KNEE, Joint.RIGHT_KNEE]],
+    ["lateral_raise.json", 15, 90, [Joint.LEFT_ELBOW, Joint.RIGHT_ELBOW]],
+    ["sit_up.json", 150, 65, [Joint.LEFT_KNEE, Joint.RIGHT_KNEE]],
+  ];
+
+  for (const [filename, readyDeg, peakDeg, suspectJoints] of ruleCases) {
+    const rule = JSON.parse(fs.readFileSync(path.join(RULES_DIR, filename), "utf8"));
+    assert.equal(validateRepRule(rule), true, `validate ${filename}`);
+    const counter = RepCounter.fromRule(rule);
+    let last = null;
+    for (let i = 0; i < 45; i++) {
+      let deg = readyDeg;
+      if (i >= 10 && i < 15) deg = readyDeg + ((i - 9) / 6) * (peakDeg - readyDeg);
+      else if (i >= 15 && i < 25) deg = peakDeg;
+      else if (i >= 25 && i < 30) deg = peakDeg + ((i - 24) / 6) * (readyDeg - peakDeg);
+      const frame = makeTripletFrame(i / 30, rule.leftTriplet, deg, rule.rightTriplet, deg);
+      last = counter.updateFrame(frame, { lockId: 1, acquired: i === 0 });
+    }
+    assert.equal(last.reps, 1, `custom ${filename} clean cycle`);
+    assert.equal(last.phase, RepPhase.READY);
+
+    // Reset preserves custom rule; suspectBends fake peak yields 0 ghost reps
+    counter.reset();
+    let sawOccluded = false;
+    for (let i = 0; i < 45; i++) {
+      const fakePeak = i >= 12 && i < 26;
+      const deg = fakePeak ? peakDeg : readyDeg;
+      const frame = makeTripletFrame(i / 30, rule.leftTriplet, deg, rule.rightTriplet, deg);
+      last = counter.updateFrame(frame, {
+        lockId: 1,
+        suspectBends: fakePeak ? suspectJoints : 0,
+        acquired: i === 0,
+      });
+      if (fakePeak && last.isOccluded && last.activeAngleDeg === null) sawOccluded = true;
+    }
+    assert.equal(last.reps, 0, `custom ${filename} suspectBends 0 ghost reps`);
+    assert.equal(sawOccluded, true);
+    counter.dispose();
+  }
+
+  const squatPreset = repRuleForActivity(ActivityKind.SQUAT);
+  assert.ok(squatPreset !== null && validateRepRule(squatPreset));
+  const invalidRule = {
+    leftTriplet: ["leftShoulder", "leftElbow", "leftWrist"],
+    inverted: false,
+    readyAngleDeg: 70,
+    peakAngleDeg: 150,
+  };
+  assert.equal(validateRepRule(invalidRule), false);
+  assert.throws(() => RepCounter.fromRule(invalidRule), RangeError);
 }
 
 console.log("wasm bindings PASS");

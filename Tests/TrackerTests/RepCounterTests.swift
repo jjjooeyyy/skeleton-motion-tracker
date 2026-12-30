@@ -304,4 +304,117 @@ final class RepCounterTests: XCTestCase {
         counter.reset()
         XCTAssertEqual(counter.reps, 0)
     }
+
+    private func motionRulesDirectory() -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // TrackerTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // repo root
+            .appendingPathComponent("Examples/MotionRules", isDirectory: true)
+    }
+
+    private func makeTripletFrame(timestamp: Double,
+                                  left: JointTriplet, leftDeg: Double,
+                                  right: JointTriplet, rightDeg: Double) -> Frame {
+        var map: [Joint: Sample] = [:]
+        func add(_ t: JointTriplet, bx: Double, deg: Double) {
+            let by = 0.50
+            let rad = deg * .pi / 180.0
+            map[t.a] = Sample(x: bx, y: by - 0.20, confidence: 0.95)
+            map[t.vertex] = Sample(x: bx, y: by, confidence: 0.95)
+            map[t.c] = Sample(x: bx + 0.20 * sin(rad), y: by - 0.20 * cos(rad), confidence: 0.95)
+        }
+        add(left, bx: 0.35, deg: leftDeg)
+        add(right, bx: 0.65, deg: rightDeg)
+        return Frame(width: 1000, height: 1000, timestamp: timestamp, samples: map)
+    }
+
+    func testCustomRuleJSONDecodingValidationAndOcclusionSafety() throws {
+        // 1. Decode all 4 shipped JSON rules and verify equality with static presets + Codable round-trip.
+        let ruleFiles: [(String, CustomRepRule, Double, Double, Set<Joint>)] = [
+            ("pull_up.json", .pullUp, 165.0, 55.0, [.leftElbow, .rightElbow]),
+            ("deadlift.json", .deadlift, 95.0, 175.0, [.leftKnee, .rightKnee]),
+            ("lateral_raise.json", .lateralRaise, 15.0, 90.0, [.leftElbow, .rightElbow]),
+            ("sit_up.json", .sitUp, 150.0, 65.0, [.leftKnee, .rightKnee]),
+        ]
+
+        for (filename, expectedPreset, readyDeg, peakDeg, suspectSet) in ruleFiles {
+            let data = try Data(contentsOf: motionRulesDirectory().appendingPathComponent(filename))
+            let decoded = try CustomRepRule.fromJSON(data)
+            XCTAssertEqual(decoded, expectedPreset, "JSON preset mismatch for \(filename)")
+            let reencoded = try JSONEncoder().encode(decoded)
+            let roundTripped = try CustomRepRule.fromJSON(reencoded)
+            XCTAssertEqual(roundTripped, decoded, "Codable round-trip mismatch for \(filename)")
+
+            guard let left = decoded.leftTriplet, let right = decoded.rightTriplet else {
+                XCTFail("Expected bilateral triplets in \(filename)")
+                continue
+            }
+
+            // Clean cycle -> 1 rep
+            var counter = try RepCounter(customRule: decoded)
+            XCTAssertTrue(counter.isUsingCustomRule)
+            var last: RepUpdate?
+            for i in 0..<45 {
+                let deg: Double
+                if (10..<15).contains(i) {
+                    deg = readyDeg + (Double(i - 9) / 6.0) * (peakDeg - readyDeg)
+                } else if (15..<25).contains(i) {
+                    deg = peakDeg
+                } else if (25..<30).contains(i) {
+                    deg = peakDeg + (Double(i - 24) / 6.0) * (readyDeg - peakDeg)
+                } else {
+                    deg = readyDeg
+                }
+                let frame = makeTripletFrame(timestamp: Double(i) / 30.0,
+                                             left: left, leftDeg: deg,
+                                             right: right, rightDeg: deg)
+                last = counter.update(frame: frame, lockID: 1, acquired: i == 0)
+            }
+            XCTAssertEqual(last?.reps, 1, "\(filename) clean cycle should count 1 rep")
+            XCTAssertEqual(last?.phase, .ready)
+
+            // Reset preserves custom rule while zeroing reps
+            counter.reset()
+            XCTAssertEqual(counter.reps, 0)
+            XCTAssertTrue(counter.isUsingCustomRule)
+
+            // Adversarial suspectBends -> 0 ghost reps
+            var sawOccluded = false
+            for i in 0..<45 {
+                let fakePeak = (12..<26).contains(i)
+                let deg = fakePeak ? peakDeg : readyDeg
+                let sus: Set<Joint> = fakePeak ? suspectSet : []
+                let frame = makeTripletFrame(timestamp: Double(i) / 30.0,
+                                             left: left, leftDeg: deg,
+                                             right: right, rightDeg: deg)
+                let u = counter.update(frame: frame, lockID: 1, suspectBends: sus, acquired: i == 0)
+                if fakePeak && u.isOccluded && u.activeAngleDeg == nil { sawOccluded = true }
+            }
+            XCTAssertEqual(counter.reps, 0, "\(filename) suspectBends must yield 0 ghost reps")
+            XCTAssertTrue(sawOccluded)
+        }
+
+        // 2. Invalid rules throw CustomRepRuleError.invalidRule.
+        let badRule = CustomRepRule(
+            leftTriplet: JointTriplet(.leftShoulder, .leftElbow, .leftWrist),
+            inverted: false,
+            readyAngleDeg: 70.0,
+            peakAngleDeg: 150.0
+        )
+        XCTAssertFalse(badRule.validate())
+        XCTAssertThrowsError(try RepCounter(customRule: badRule)) { err in
+            XCTAssertEqual(err as? CustomRepRuleError, .invalidRule)
+        }
+
+        // 3. Built-in preset(for: .squat) matches real squat.json (1 rep).
+        let squatPreset = try XCTUnwrap(CustomRepRule.preset(for: .squat))
+        var presetCounter = try RepCounter(customRule: squatPreset)
+        let squat = try loadFixture("squat.json", fps: 25)
+        var lastSquat: RepUpdate?
+        for (i, s) in squat.samples.enumerated() {
+            lastSquat = presetCounter.update(frame: s.frame, lockID: s.lockID, suspectBends: s.suspectBends, acquired: i == 0)
+        }
+        XCTAssertEqual(lastSquat?.reps, 1)
+    }
 }

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import math
 from dataclasses import dataclass, field
 from enum import IntEnum, IntFlag
-from typing import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
 
 from ._native import load_library
 
@@ -84,6 +86,301 @@ class RepPhase(IntEnum):
     APPROACHING = 2
     PEAK = 3
     RETURNING = 4
+
+
+class RepCombineMode(IntEnum):
+    MIN = 0
+    MEAN = 1
+    MAX = 2
+
+
+_JOINT_NAME_TO_ENUM: dict[str, Joint] = {
+    "leftShoulder": Joint.LEFT_SHOULDER,
+    "leftElbow": Joint.LEFT_ELBOW,
+    "leftWrist": Joint.LEFT_WRIST,
+    "leftHip": Joint.LEFT_HIP,
+    "leftKnee": Joint.LEFT_KNEE,
+    "leftAnkle": Joint.LEFT_ANKLE,
+    "rightShoulder": Joint.RIGHT_SHOULDER,
+    "rightElbow": Joint.RIGHT_ELBOW,
+    "rightWrist": Joint.RIGHT_WRIST,
+    "rightHip": Joint.RIGHT_HIP,
+    "rightKnee": Joint.RIGHT_KNEE,
+    "rightAnkle": Joint.RIGHT_ANKLE,
+    "nose": Joint.NOSE,
+    "neck": Joint.NECK,
+    "root": Joint.ROOT,
+    "leftEye": Joint.LEFT_EYE,
+    "rightEye": Joint.RIGHT_EYE,
+    "leftEar": Joint.LEFT_EAR,
+    "rightEar": Joint.RIGHT_EAR,
+}
+_JOINT_ENUM_TO_NAME: dict[Joint, str] = {v: k for k, v in _JOINT_NAME_TO_ENUM.items()}
+_COMBINE_NAME_TO_ENUM: dict[str, RepCombineMode] = {
+    "min": RepCombineMode.MIN,
+    "mean": RepCombineMode.MEAN,
+    "max": RepCombineMode.MAX,
+}
+_COMBINE_ENUM_TO_NAME: dict[RepCombineMode, str] = {v: k for k, v in _COMBINE_NAME_TO_ENUM.items()}
+
+
+def _parse_joint(value: int | str | Joint) -> Joint:
+    if isinstance(value, Joint):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return Joint(value)
+    if isinstance(value, str):
+        if value in _JOINT_NAME_TO_ENUM:
+            return _JOINT_NAME_TO_ENUM[value]
+        try:
+            return Joint[value.upper()]
+        except KeyError as exc:
+            raise ValueError(f"Unknown joint name: {value!r}") from exc
+    raise ValueError(f"Invalid joint value: {value!r}")
+
+
+def _parse_triplet(raw: Sequence[int | str | Joint] | None) -> tuple[Joint, Joint, Joint] | None:
+    if raw is None:
+        return None
+    if len(raw) != 3:
+        raise ValueError(f"Joint triplet must have exactly 3 joints, got {len(raw)}")
+    return (_parse_joint(raw[0]), _parse_joint(raw[1]), _parse_joint(raw[2]))
+
+
+def _parse_suspect_joints(raw: Iterable[int | str | Joint] | int | None) -> frozenset[Joint]:
+    if raw is None:
+        return frozenset()
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return _mask_to_joints(raw)
+    return frozenset(_parse_joint(item) for item in raw)
+
+
+def _parse_allowed_sides(raw: Iterable[str] | ActivitySide | int | None) -> ActivitySide:
+    if raw is None:
+        return ActivitySide.NONE
+    if isinstance(raw, ActivitySide):
+        return raw
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return ActivitySide(raw & int(ActivitySide.BOTH))
+    mask = ActivitySide.NONE
+    for item in raw:
+        name = str(item).lower()
+        if name == "left":
+            mask |= ActivitySide.LEFT
+        elif name == "right":
+            mask |= ActivitySide.RIGHT
+        elif name == "both":
+            mask |= ActivitySide.BOTH
+        else:
+            raise ValueError(f"Unknown side name: {item!r}")
+    return mask
+
+
+@dataclass(frozen=True)
+class RepRuleSpec:
+    """Declarative motion rule driving RepCounter for arbitrary exercises."""
+
+    ready_angle_deg: float
+    peak_angle_deg: float
+    left_triplet: tuple[Joint, Joint, Joint] | None = None
+    right_triplet: tuple[Joint, Joint, Joint] | None = None
+    left_suspect_joints: frozenset[Joint] = frozenset()
+    right_suspect_joints: frozenset[Joint] = frozenset()
+    inverted: bool = False
+    enter_approach_deg: float | None = None
+    exit_peak_deg: float | None = None
+    min_rom_deg: float = 0.0
+    combine_mode: RepCombineMode = RepCombineMode.MIN
+    allowed_sides: ActivitySide = ActivitySide.NONE
+    name: str | None = None
+    description: str | None = None
+
+    def _to_ffi_args(self) -> tuple[Any, Any, int, Any, int, int]:
+        disabled = JOINT_COUNT
+        la, lb, lc = (
+            (int(self.left_triplet[0]), int(self.left_triplet[1]), int(self.left_triplet[2]))
+            if self.left_triplet is not None
+            else (disabled, disabled, disabled)
+        )
+        ra, rb, rc = (
+            (int(self.right_triplet[0]), int(self.right_triplet[1]), int(self.right_triplet[2]))
+            if self.right_triplet is not None
+            else (disabled, disabled, disabled)
+        )
+        joints6 = (ctypes.c_uint32 * 6)(la, lb, lc, ra, rb, rc)
+        suspect2 = (ctypes.c_uint32 * 2)(
+            _joints_to_mask(self.left_suspect_joints),
+            _joints_to_mask(self.right_suspect_joints),
+        )
+        angles5 = (ctypes.c_double * 5)(
+            float(self.ready_angle_deg),
+            float(self.enter_approach_deg) if self.enter_approach_deg is not None else math.nan,
+            float(self.peak_angle_deg),
+            float(self.exit_peak_deg) if self.exit_peak_deg is not None else math.nan,
+            float(self.min_rom_deg),
+        )
+        return (
+            joints6,
+            suspect2,
+            1 if self.inverted else 0,
+            angles5,
+            int(self.combine_mode),
+            int(self.allowed_sides),
+        )
+
+    def validate(self) -> bool:
+        lib = load_library()
+        joints6, suspect2, inverted, angles5, combine_mode, allowed_sides = self._to_ffi_args()
+        return bool(
+            lib.st_ffi_rep_validate_rule(
+                joints6, suspect2, inverted, angles5, combine_mode, allowed_sides
+            )
+        )
+
+    @classmethod
+    def for_activity(cls, activity: ActivityKind) -> RepRuleSpec:
+        """Return the built-in declarative rule for one of the 6 core exercises."""
+        lib = load_library()
+        joints6 = (ctypes.c_uint32 * 6)()
+        suspect2 = (ctypes.c_uint32 * 2)()
+        inverted = ctypes.c_int32(0)
+        angles5 = (ctypes.c_double * 5)()
+        combine_mode = ctypes.c_int32(0)
+        allowed_sides = ctypes.c_uint32(0)
+        ok = lib.st_ffi_rep_rule_for_activity(
+            int(activity),
+            joints6,
+            suspect2,
+            ctypes.byref(inverted),
+            angles5,
+            ctypes.byref(combine_mode),
+            ctypes.byref(allowed_sides),
+        )
+        if not ok:
+            raise ValueError(f"No built-in rule for activity: {activity!r}")
+        left = (
+            (Joint(joints6[0]), Joint(joints6[1]), Joint(joints6[2]))
+            if joints6[0] < JOINT_COUNT
+            else None
+        )
+        right = (
+            (Joint(joints6[3]), Joint(joints6[4]), Joint(joints6[5]))
+            if joints6[3] < JOINT_COUNT
+            else None
+        )
+        return cls(
+            name=activity.name.lower(),
+            left_triplet=left,
+            right_triplet=right,
+            left_suspect_joints=_mask_to_joints(int(suspect2[0])),
+            right_suspect_joints=_mask_to_joints(int(suspect2[1])),
+            inverted=bool(inverted.value),
+            ready_angle_deg=float(angles5[0]),
+            enter_approach_deg=_opt_float(float(angles5[1])),
+            peak_angle_deg=float(angles5[2]),
+            exit_peak_deg=_opt_float(float(angles5[3])),
+            min_rom_deg=float(angles5[4]),
+            combine_mode=RepCombineMode(combine_mode.value),
+            allowed_sides=ActivitySide(allowed_sides.value),
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RepRuleSpec:
+        def pick(camel: str, snake: str, default: Any = None) -> Any:
+            if camel in data:
+                return data[camel]
+            if snake in data:
+                return data[snake]
+            return default
+
+        raw_combine = pick("combineMode", "combine_mode", "min")
+        if isinstance(raw_combine, RepCombineMode):
+            combine = raw_combine
+        elif isinstance(raw_combine, int) and not isinstance(raw_combine, bool):
+            combine = RepCombineMode(raw_combine)
+        else:
+            key = str(raw_combine).lower()
+            if key not in _COMBINE_NAME_TO_ENUM:
+                raise ValueError(f"Unknown combineMode: {raw_combine!r}")
+            combine = _COMBINE_NAME_TO_ENUM[key]
+
+        ready = pick("readyAngleDeg", "ready_angle_deg")
+        peak = pick("peakAngleDeg", "peak_angle_deg")
+        if ready is None or peak is None:
+            raise ValueError("RepRuleSpec requires readyAngleDeg and peakAngleDeg")
+
+        enter = pick("enterApproachDeg", "enter_approach_deg")
+        exit_peak = pick("exitPeakDeg", "exit_peak_deg")
+        return cls(
+            name=data.get("name"),
+            description=data.get("description"),
+            left_triplet=_parse_triplet(pick("leftTriplet", "left_triplet")),
+            right_triplet=_parse_triplet(pick("rightTriplet", "right_triplet")),
+            left_suspect_joints=_parse_suspect_joints(
+                pick("leftSuspectJoints", "left_suspect_joints")
+            ),
+            right_suspect_joints=_parse_suspect_joints(
+                pick("rightSuspectJoints", "right_suspect_joints")
+            ),
+            inverted=bool(data.get("inverted", False)),
+            ready_angle_deg=float(ready),
+            enter_approach_deg=float(enter) if enter is not None else None,
+            peak_angle_deg=float(peak),
+            exit_peak_deg=float(exit_peak) if exit_peak is not None else None,
+            min_rom_deg=float(pick("minRomDeg", "min_rom_deg", 0.0)),
+            combine_mode=combine,
+            allowed_sides=_parse_allowed_sides(pick("allowedSides", "allowed_sides")),
+        )
+
+    @classmethod
+    def from_json(cls, source: str | Path) -> RepRuleSpec:
+        """Load a RepRuleSpec from a JSON string or filesystem path."""
+        if isinstance(source, Path):
+            text = source.read_text(encoding="utf-8")
+        else:
+            stripped = source.lstrip()
+            if stripped.startswith("{"):
+                text = source
+            else:
+                text = Path(source).read_text(encoding="utf-8")
+        return cls.from_dict(json.loads(text))
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.name is not None:
+            out["name"] = self.name
+        if self.description is not None:
+            out["description"] = self.description
+        if self.left_triplet is not None:
+            out["leftTriplet"] = [_JOINT_ENUM_TO_NAME[j] for j in self.left_triplet]
+        if self.right_triplet is not None:
+            out["rightTriplet"] = [_JOINT_ENUM_TO_NAME[j] for j in self.right_triplet]
+        out["leftSuspectJoints"] = [
+            _JOINT_ENUM_TO_NAME[j] for j in sorted(self.left_suspect_joints)
+        ]
+        out["rightSuspectJoints"] = [
+            _JOINT_ENUM_TO_NAME[j] for j in sorted(self.right_suspect_joints)
+        ]
+        out["inverted"] = self.inverted
+        out["readyAngleDeg"] = self.ready_angle_deg
+        if self.enter_approach_deg is not None:
+            out["enterApproachDeg"] = self.enter_approach_deg
+        out["peakAngleDeg"] = self.peak_angle_deg
+        if self.exit_peak_deg is not None:
+            out["exitPeakDeg"] = self.exit_peak_deg
+        out["minRomDeg"] = self.min_rom_deg
+        out["combineMode"] = _COMBINE_ENUM_TO_NAME[self.combine_mode]
+        if self.allowed_sides != ActivitySide.NONE:
+            sides: list[str] = []
+            if self.allowed_sides & ActivitySide.LEFT:
+                sides.append("left")
+            if self.allowed_sides & ActivitySide.RIGHT:
+                sides.append("right")
+            out["allowedSides"] = sides
+        return out
+
+    def to_json(self, *, indent: int | None = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent)
 
 
 @dataclass(frozen=True)
@@ -465,6 +762,41 @@ class RepCounter:
         if not self._handle:
             raise MemoryError("Failed to allocate native RepCounter")
 
+    @classmethod
+    def from_rule(
+        cls,
+        rule: RepRuleSpec | Mapping[str, Any],
+        *,
+        max_gap: float = 0.15,
+        max_occlusion_duration: float = 0.50,
+        min_rep_duration: float = 0.35,
+        min_dwell_frames: int = 3,
+        allowed_sides: ActivitySide = ActivitySide.NONE,
+    ) -> RepCounter:
+        """Create a RepCounter driven by a validated declarative RepRuleSpec."""
+        spec = rule if isinstance(rule, RepRuleSpec) else RepRuleSpec.from_dict(rule)
+        lib = load_library()
+        joints6, suspect2, inverted, angles5, combine_mode, rule_sides = spec._to_ffi_args()
+        handle = lib.st_ffi_rep_create_custom(
+            joints6,
+            suspect2,
+            inverted,
+            angles5,
+            combine_mode,
+            rule_sides,
+            float(max_gap),
+            float(max_occlusion_duration),
+            float(min_rep_duration),
+            int(min_dwell_frames),
+            int(allowed_sides),
+        )
+        if not handle:
+            raise ValueError("Invalid RepRuleSpec")
+        obj = cls.__new__(cls)
+        obj._lib = lib
+        obj._handle = handle
+        return obj
+
     def close(self) -> None:
         if getattr(self, "_handle", None):
             self._lib.st_ffi_rep_destroy(self._handle)
@@ -488,6 +820,24 @@ class RepCounter:
         if not self._handle:
             raise RuntimeError("RepCounter has been closed")
         self._lib.st_ffi_rep_set_activity(self._handle, int(activity))
+
+    def set_custom_rule(self, rule: RepRuleSpec | Mapping[str, Any]) -> None:
+        """Switch this counter to a validated declarative RepRuleSpec."""
+        if not self._handle:
+            raise RuntimeError("RepCounter has been closed")
+        spec = rule if isinstance(rule, RepRuleSpec) else RepRuleSpec.from_dict(rule)
+        joints6, suspect2, inverted, angles5, combine_mode, rule_sides = spec._to_ffi_args()
+        ok = self._lib.st_ffi_rep_set_custom_rule(
+            self._handle,
+            joints6,
+            suspect2,
+            inverted,
+            angles5,
+            combine_mode,
+            rule_sides,
+        )
+        if not ok:
+            raise ValueError("Invalid RepRuleSpec")
 
     def update(
         self,

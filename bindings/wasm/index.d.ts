@@ -82,6 +82,31 @@ export declare const RepPhase: {
 };
 export type RepPhaseValue = (typeof RepPhase)[keyof typeof RepPhase];
 
+export declare const RepCombineMode: {
+  readonly MIN: 0;
+  readonly MEAN: 1;
+  readonly MAX: 2;
+};
+export type RepCombineModeValue = (typeof RepCombineMode)[keyof typeof RepCombineMode];
+export type JointRef = JointId | string;
+
+export interface RepRuleSpec {
+  name?: string;
+  description?: string;
+  leftTriplet?: readonly [JointRef, JointRef, JointRef] | null;
+  rightTriplet?: readonly [JointRef, JointRef, JointRef] | null;
+  leftSuspectJoints?: readonly JointRef[] | number;
+  rightSuspectJoints?: readonly JointRef[] | number;
+  inverted?: boolean;
+  readyAngleDeg: number;
+  enterApproachDeg?: number | null;
+  peakAngleDeg: number;
+  exitPeakDeg?: number | null;
+  minRomDeg?: number;
+  combineMode?: RepCombineModeValue | "min" | "mean" | "max";
+  allowedSides?: ActivitySideMask | readonly ("left" | "right" | "both")[];
+}
+
 export interface Region {
   x: number;
   y: number;
@@ -181,18 +206,26 @@ export interface RepCounterInstance {
   update(result: TrackingResult, options?: { activity?: ActivityKindValue }): RepUpdate;
   updateFrame(frame: Frame, options?: FrameUpdateOptions): RepUpdate;
   setActivity(activity: ActivityKindValue): void;
+  setCustomRule(rule: RepRuleSpec): void;
   reset(): void;
   dispose(): void;
+}
+
+export interface RepCounterConstructor {
+  new (activity?: ActivityKindValue, options?: RepCounterOptions): RepCounterInstance;
+  fromRule(rule: RepRuleSpec, options?: RepCounterOptions): RepCounterInstance;
 }
 
 export interface TrackerCoreModule {
   SubjectTracker: new () => SubjectTrackerInstance;
   ActivityDetector: new (options?: ActivityDetectorOptions) => ActivityDetectorInstance;
-  RepCounter: new (activity?: ActivityKindValue, options?: RepCounterOptions) => RepCounterInstance;
+  RepCounter: RepCounterConstructor;
   classifyActivity(
     frames: readonly Frame[],
     options?: { lockIds?: readonly number[]; suspectBends?: readonly (number | readonly JointId[])[] },
   ): ActivityAssessment;
+  validateRepRule(rule: RepRuleSpec): boolean;
+  repRuleForActivity(activity: ActivityKindValue): RepRuleSpec | null;
   lossGrace(): number;
   Joint: typeof Joint;
   Landmark: typeof Landmark;
@@ -201,6 +234,7 @@ export interface TrackerCoreModule {
   ActivityKind: typeof ActivityKind;
   ActivitySide: typeof ActivitySide;
   RepPhase: typeof RepPhase;
+  RepCombineMode: typeof RepCombineMode;
 }
 
 export declare function loadTrackerCore(moduleFactory?: () => Promise<unknown>): Promise<TrackerCoreModule>;

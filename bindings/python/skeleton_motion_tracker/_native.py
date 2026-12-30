@@ -142,6 +142,49 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
         c_uint32,
     ]
     lib.st_ffi_rep_create.restype = c_void_p
+    lib.st_ffi_rep_validate_rule.argtypes = [
+        p_uint32,
+        p_uint32,
+        c_int32,
+        p_double,
+        c_int32,
+        c_uint32,
+    ]
+    lib.st_ffi_rep_validate_rule.restype = c_int32
+    lib.st_ffi_rep_rule_for_activity.argtypes = [
+        c_int32,
+        p_uint32,
+        p_uint32,
+        p_int32,
+        p_double,
+        p_int32,
+        p_uint32,
+    ]
+    lib.st_ffi_rep_rule_for_activity.restype = c_int32
+    lib.st_ffi_rep_create_custom.argtypes = [
+        p_uint32,
+        p_uint32,
+        c_int32,
+        p_double,
+        c_int32,
+        c_uint32,
+        c_double,
+        c_double,
+        c_double,
+        c_uint32,
+        c_uint32,
+    ]
+    lib.st_ffi_rep_create_custom.restype = c_void_p
+    lib.st_ffi_rep_set_custom_rule.argtypes = [
+        c_void_p,
+        p_uint32,
+        p_uint32,
+        c_int32,
+        p_double,
+        c_int32,
+        c_uint32,
+    ]
+    lib.st_ffi_rep_set_custom_rule.restype = c_int32
     lib.st_ffi_rep_destroy.argtypes = [c_void_p]
     lib.st_ffi_rep_destroy.restype = None
     lib.st_ffi_rep_reset.argtypes = [c_void_p]

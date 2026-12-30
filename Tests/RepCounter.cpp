@@ -543,12 +543,191 @@ void testAdversarialOcclusionAndSafety(const std::string &dir) {
     }
 }
 
+// Construct a synthetic pose with exact angle at vertex B (between A and C) on both sides.
+STActivitySample makeTripletSample(double timestamp,
+                                   uint32_t leftA, uint32_t leftB, uint32_t leftC, double leftDeg,
+                                   uint32_t rightA, uint32_t rightB, uint32_t rightC, double rightDeg,
+                                   uint32_t suspectMask = 0u, uint64_t lockID = 1u) {
+    constexpr double kPi = 3.14159265358979323846;
+    STActivitySample sample{};
+    sample.frame.width = 1000.0;
+    sample.frame.height = 1000.0;
+    sample.frame.timestamp = timestamp;
+    sample.lockID = lockID;
+    sample.suspectBends = suspectMask;
+
+    auto setSide = [&](uint32_t ia, uint32_t ib, uint32_t ic, double bx, double deg) {
+        const double by = 0.50;
+        const double ax = bx;
+        const double ay = by - 0.20;
+        const double rad = deg * kPi / 180.0;
+        const double cx = bx + 0.20 * std::sin(rad);
+        const double cy = by - 0.20 * std::cos(rad);
+        st_set_sample(&sample.frame, ia, STSample{ax, ay, 0.95f});
+        st_set_sample(&sample.frame, ib, STSample{bx, by, 0.95f});
+        st_set_sample(&sample.frame, ic, STSample{cx, cy, 0.95f});
+    };
+
+    setSide(leftA, leftB, leftC, 0.35, leftDeg);
+    setSide(rightA, rightB, rightC, 0.65, rightDeg);
+    return sample;
+}
+
+void testCustomRuleEngine(const std::string &dir) {
+    // 1. Inspect built-in rules and validate edge cases.
+    STRepRuleSpec builtIn{};
+    expect(st_rep_rule_for_activity(ST_ACTIVITY_SQUAT, &builtIn) && st_rep_validate_rule(&builtIn),
+           "st_rep_rule_for_activity returns valid squat preset");
+    expect(!st_rep_rule_for_activity(ST_ACTIVITY_UNKNOWN, &builtIn),
+           "st_rep_rule_for_activity rejects UNKNOWN");
+
+    STRepRuleSpec bad = builtIn;
+    bad.readyAngleDeg = 80.0;
+    bad.peakAngleDeg = 140.0; // inverted == 0 requires ready > peak
+    expect(!st_rep_validate_rule(&bad), "validate rejects flexion rule with ready < peak");
+
+    bad = builtIn;
+    bad.leftB = bad.leftA; // duplicate joint
+    expect(!st_rep_validate_rule(&bad), "validate rejects duplicate joint in triplet");
+
+    bad = builtIn;
+    bad.leftA = bad.leftB = bad.leftC = ST_JOINT_COUNT;
+    bad.rightA = bad.rightB = bad.rightC = ST_JOINT_COUNT;
+    expect(!st_rep_validate_rule(&bad), "validate rejects rule with both sides disabled");
+
+    bad = builtIn;
+    bad.rightA = bad.rightB = bad.rightC = ST_JOINT_COUNT;
+    bad.allowedSides = ST_ACTIVITY_SIDE_RIGHT;
+    expect(!st_rep_validate_rule(&bad), "validate rejects allowedSides targeting disabled side");
+
+    // 2. Test 4 new exercises via declarative custom rules: pull_up, deadlift, lateral_raise, sit_up.
+    struct CustomCase {
+        const char *name;
+        STRepRuleSpec rule;
+        double readyDeg;
+        double peakDeg;
+        uint32_t suspectBoth;
+    };
+
+    const unsigned L = 0u;
+    const unsigned R = ST_LANDMARK_COUNT;
+    const CustomCase cases[] = {
+        {
+            "pull_up",
+            STRepRuleSpec{
+                L + ST_SHOULDER, L + ST_ELBOW, L + ST_WRIST,
+                R + ST_SHOULDER, R + ST_ELBOW, R + ST_WRIST,
+                1u << (L + ST_ELBOW), 1u << (R + ST_ELBOW),
+                0, 145.0, 120.0, 75.0, 100.0, 45.0, ST_REP_COMBINE_MIN, 0u
+            },
+            165.0, 55.0, (1u << (L + ST_ELBOW)) | (1u << (R + ST_ELBOW))
+        },
+        {
+            "deadlift",
+            STRepRuleSpec{
+                L + ST_SHOULDER, L + ST_HIP, L + ST_KNEE,
+                R + ST_SHOULDER, R + ST_HIP, R + ST_KNEE,
+                1u << (L + ST_KNEE), 1u << (R + ST_KNEE),
+                1, 110.0, 130.0, 160.0, 140.0, 40.0, ST_REP_COMBINE_MEAN, 0u
+            },
+            95.0, 175.0, (1u << (L + ST_KNEE)) | (1u << (R + ST_KNEE))
+        },
+        {
+            "lateral_raise",
+            STRepRuleSpec{
+                L + ST_HIP, L + ST_SHOULDER, L + ST_ELBOW,
+                R + ST_HIP, R + ST_SHOULDER, R + ST_ELBOW,
+                1u << (L + ST_ELBOW), 1u << (R + ST_ELBOW),
+                1, 30.0, 50.0, 75.0, 55.0, 35.0, ST_REP_COMBINE_MEAN, 0u
+            },
+            15.0, 90.0, (1u << (L + ST_ELBOW)) | (1u << (R + ST_ELBOW))
+        },
+        {
+            "sit_up",
+            STRepRuleSpec{
+                L + ST_SHOULDER, L + ST_HIP, L + ST_KNEE,
+                R + ST_SHOULDER, R + ST_HIP, R + ST_KNEE,
+                1u << (L + ST_KNEE), 1u << (R + ST_KNEE),
+                0, 130.0, 110.0, 80.0, 100.0, 35.0, ST_REP_COMBINE_MIN, 0u
+            },
+            150.0, 65.0, (1u << (L + ST_KNEE)) | (1u << (R + ST_KNEE))
+        }
+    };
+
+    for (const auto &tc : cases) {
+        STRepCounter counter{};
+        expect(st_rep_init_custom(&counter, &tc.rule, nullptr), tc.name);
+
+        // Clean 1-rep cycle -> must count 1 rep.
+        STRepState last{};
+        for (int i = 0; i < 45; ++i) {
+            double deg = tc.readyDeg;
+            if (i >= 10 && i < 15) {
+                const double alpha = (i - 9) / 6.0;
+                deg = tc.readyDeg + alpha * (tc.peakDeg - tc.readyDeg);
+            } else if (i >= 15 && i < 25) {
+                deg = tc.peakDeg;
+            } else if (i >= 25 && i < 30) {
+                const double alpha = (i - 24) / 6.0;
+                deg = tc.peakDeg + alpha * (tc.readyDeg - tc.peakDeg);
+            }
+            const STActivitySample s = makeTripletSample(
+                i / 30.0,
+                tc.rule.leftA, tc.rule.leftB, tc.rule.leftC, deg,
+                tc.rule.rightA, tc.rule.rightB, tc.rule.rightC, deg);
+            last = st_rep_update(&counter, &s, i == 0);
+        }
+        expect(last.reps == 1 && last.phase == ST_REP_PHASE_READY && !last.isOccluded,
+               (std::string("custom ") + tc.name + " clean cycle counts 1 rep").c_str(),
+               "reps=" + std::to_string(last.reps));
+
+        // Reset preserves custom rule while zeroing reps.
+        st_rep_reset(&counter);
+        expect(counter.reps == 0 && counter.hasCustomRule,
+               (std::string("custom ") + tc.name + " reset preserves rule").c_str());
+
+        // Occluded fake peak flagged in suspectBends -> must count 0 ghost reps.
+        bool sawOccluded = false;
+        for (int i = 0; i < 45; ++i) {
+            const bool fakePeak = (i >= 12 && i < 26);
+            const double deg = fakePeak ? tc.peakDeg : tc.readyDeg;
+            const uint32_t mask = fakePeak ? tc.suspectBoth : 0u;
+            const STActivitySample s = makeTripletSample(
+                i / 30.0,
+                tc.rule.leftA, tc.rule.leftB, tc.rule.leftC, deg,
+                tc.rule.rightA, tc.rule.rightB, tc.rule.rightC, deg,
+                mask);
+            last = st_rep_update(&counter, &s, i == 0);
+            if (fakePeak && last.isOccluded && std::isnan(last.activeAngleDeg)) {
+                sawOccluded = true;
+            }
+        }
+        expect(last.reps == 0 && sawOccluded,
+               (std::string("custom ") + tc.name + " suspectBends suppresses ghost rep").c_str(),
+               "reps=" + std::to_string(last.reps));
+    }
+
+    // 3. Built-in squat rule extracted via st_rep_rule_for_activity matches real squat.json (1 rep).
+    {
+        auto clip = loadFixture(dir + "/squat.json", 25.0);
+        STRepCounter counter{};
+        st_rep_init_custom(&counter, &builtIn, nullptr);
+        STRepState last{};
+        for (size_t i = 0; i < clip.size(); ++i) {
+            last = st_rep_update(&counter, &clip[i], i == 0);
+        }
+        expect(last.reps == 1 && last.phase == ST_REP_PHASE_READY,
+               "custom rule from squat preset matches real squat.json (1 rep)");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     const std::string dir = (argc > 1) ? argv[1] : "Tools/TrackerWeb";
     testRealFixtures(dir);
     testAdversarialOcclusionAndSafety(dir);
+    testCustomRuleEngine(dir);
     if (gFailures > 0) {
         std::printf("%d failure(s)\n", gFailures);
         return 1;

@@ -106,6 +106,29 @@ st_rep_init(&counter, ST_ACTIVITY_SQUAT, nullptr); // 0.50s occlusion hold, 3 dw
 STRepState state = st_rep_update(&counter, &sample, acquired);
 ```
 
+### Custom Motion Rules (Declarative JSON / Config Spec)
+
+Extend `RepCounter` to any repetition-based exercise (pull-ups, deadlifts, lateral raises, sit-ups, rehab drills) without modifying C++ core code. Ready-to-use presets live in [`Examples/MotionRules/`](Examples/MotionRules/README.md):
+
+```json
+{
+  "name": "pull_up",
+  "leftTriplet": ["leftShoulder", "leftElbow", "leftWrist"],
+  "rightTriplet": ["rightShoulder", "rightElbow", "rightWrist"],
+  "leftSuspectJoints": ["leftElbow"],
+  "rightSuspectJoints": ["rightElbow"],
+  "inverted": false,
+  "readyAngleDeg": 145, "enterApproachDeg": 120,
+  "peakAngleDeg": 75,   "exitPeakDeg": 100, "minRomDeg": 45,
+  "combineMode": "min"
+}
+```
+
+- **Swift**: `let rule = try CustomRepRule.fromJSON(data); var reps = try RepCounter(customRule: rule)` (or `CustomRepRule.pullUp` / `.deadlift` / `.lateralRaise` / `.sitUp`)
+- **Python**: `rule = RepRuleSpec.from_json("Examples/MotionRules/pull_up.json"); reps = RepCounter.from_rule(rule)`
+- **WebAssembly / JS**: `const reps = RepCounter.fromRule(JSON.parse(jsonText))`
+- **C / C++17**: `st_rep_init_custom(&counter, &ruleSpec, nullptr)` / `st_rep_rule_for_activity(...)`
+
 ### Python Package (`pip`, zero runtime dependencies)
 
 Install directly from a checkout (`pip install --no-build-isolation ./bindings/python`) or build the shared C++17 FFI library with `cmake -DTRACKER_BUILD_SHARED=ON`. See [`bindings/python/README.md`](bindings/python/README.md).

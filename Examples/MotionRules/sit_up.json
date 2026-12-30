@@ -1,0 +1,16 @@
+{
+  "name": "sit_up",
+  "description": "Sit-up / crunch tracked via hip flexion from supine start to seated peak.",
+  "leftTriplet": ["leftShoulder", "leftHip", "leftKnee"],
+  "rightTriplet": ["rightShoulder", "rightHip", "rightKnee"],
+  "leftSuspectJoints": ["leftKnee"],
+  "rightSuspectJoints": ["rightKnee"],
+  "inverted": false,
+  "readyAngleDeg": 130,
+  "enterApproachDeg": 110,
+  "peakAngleDeg": 80,
+  "exitPeakDeg": 100,
+  "minRomDeg": 35,
+  "combineMode": "min",
+  "allowedSides": ["left", "right"]
+}

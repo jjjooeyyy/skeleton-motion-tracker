@@ -1,0 +1,16 @@
+{
+  "name": "lateral_raise",
+  "description": "Dumbbell lateral raise tracked via bilateral shoulder abduction.",
+  "leftTriplet": ["leftHip", "leftShoulder", "leftElbow"],
+  "rightTriplet": ["rightHip", "rightShoulder", "rightElbow"],
+  "leftSuspectJoints": ["leftElbow"],
+  "rightSuspectJoints": ["rightElbow"],
+  "inverted": true,
+  "readyAngleDeg": 30,
+  "enterApproachDeg": 50,
+  "peakAngleDeg": 75,
+  "exitPeakDeg": 55,
+  "minRomDeg": 35,
+  "combineMode": "mean",
+  "allowedSides": ["left", "right"]
+}

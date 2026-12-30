@@ -56,6 +56,33 @@ void writeActivityResult(const STActivityResult &r, int32_t *out4) {
     out4[3] = static_cast<int32_t>(r.windowFrames);
 }
 
+bool unpackRuleSpec(const uint32_t *joints6,
+                    const uint32_t *suspect2,
+                    int32_t inverted,
+                    const double *angles5,
+                    int32_t combine_mode,
+                    uint32_t rule_allowed_sides,
+                    STRepRuleSpec &out) {
+    if (!joints6 || !angles5) return false;
+    out.leftA = joints6[0];
+    out.leftB = joints6[1];
+    out.leftC = joints6[2];
+    out.rightA = joints6[3];
+    out.rightB = joints6[4];
+    out.rightC = joints6[5];
+    out.leftSuspectMask = suspect2 ? suspect2[0] : 0u;
+    out.rightSuspectMask = suspect2 ? suspect2[1] : 0u;
+    out.inverted = inverted;
+    out.readyAngleDeg = angles5[0];
+    out.enterApproachDeg = angles5[1];
+    out.peakAngleDeg = angles5[2];
+    out.exitPeakDeg = angles5[3];
+    out.minRomDeg = angles5[4];
+    out.combineMode = combine_mode;
+    out.allowedSides = rule_allowed_sides;
+    return true;
+}
+
 } // namespace
 
 extern "C" {
@@ -298,6 +325,107 @@ ST_FFI_API void *st_ffi_rep_create(
     cfg.allowedSides = allowed_sides;
     st_rep_init(counter, toActivityKind(activity_kind), &cfg);
     return counter;
+}
+
+ST_FFI_API int32_t st_ffi_rep_validate_rule(
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides) {
+    STRepRuleSpec rule{};
+    if (!unpackRuleSpec(joints6, suspect2, inverted, angles5, combine_mode, rule_allowed_sides, rule)) {
+        return 0;
+    }
+    return st_rep_validate_rule(&rule) ? 1 : 0;
+}
+
+ST_FFI_API int32_t st_ffi_rep_rule_for_activity(
+    int32_t activity_kind,
+    uint32_t *out_joints6,
+    uint32_t *out_suspect2,
+    int32_t *out_inverted,
+    double *out_angles5,
+    int32_t *out_combine_mode,
+    uint32_t *out_rule_allowed_sides) {
+    STRepRuleSpec rule{};
+    if (!st_rep_rule_for_activity(toActivityKind(activity_kind), &rule)) return 0;
+    if (out_joints6) {
+        out_joints6[0] = rule.leftA;
+        out_joints6[1] = rule.leftB;
+        out_joints6[2] = rule.leftC;
+        out_joints6[3] = rule.rightA;
+        out_joints6[4] = rule.rightB;
+        out_joints6[5] = rule.rightC;
+    }
+    if (out_suspect2) {
+        out_suspect2[0] = rule.leftSuspectMask;
+        out_suspect2[1] = rule.rightSuspectMask;
+    }
+    if (out_inverted) *out_inverted = rule.inverted;
+    if (out_angles5) {
+        out_angles5[0] = rule.readyAngleDeg;
+        out_angles5[1] = rule.enterApproachDeg;
+        out_angles5[2] = rule.peakAngleDeg;
+        out_angles5[3] = rule.exitPeakDeg;
+        out_angles5[4] = rule.minRomDeg;
+    }
+    if (out_combine_mode) *out_combine_mode = rule.combineMode;
+    if (out_rule_allowed_sides) *out_rule_allowed_sides = rule.allowedSides;
+    return 1;
+}
+
+ST_FFI_API void *st_ffi_rep_create_custom(
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides,
+    double max_gap,
+    double max_occlusion_duration,
+    double min_rep_duration,
+    uint32_t min_dwell_frames,
+    uint32_t allowed_sides) {
+    STRepRuleSpec rule{};
+    if (!unpackRuleSpec(joints6, suspect2, inverted, angles5, combine_mode, rule_allowed_sides, rule)) {
+        return nullptr;
+    }
+    if (!st_rep_validate_rule(&rule)) return nullptr;
+
+    auto *counter = new STRepCounter{};
+    STRepConfig cfg = st_rep_default_config();
+    if (std::isfinite(max_gap) && max_gap > 0.0) cfg.maxGap = max_gap;
+    if (std::isfinite(max_occlusion_duration) && max_occlusion_duration >= 0.0) {
+        cfg.maxOcclusionDuration = max_occlusion_duration;
+    }
+    if (std::isfinite(min_rep_duration) && min_rep_duration >= 0.0) {
+        cfg.minRepDuration = min_rep_duration;
+    }
+    if (min_dwell_frames > 0u) cfg.minDwellFrames = min_dwell_frames;
+    cfg.allowedSides = allowed_sides;
+    if (!st_rep_init_custom(counter, &rule, &cfg)) {
+        delete counter;
+        return nullptr;
+    }
+    return counter;
+}
+
+ST_FFI_API int32_t st_ffi_rep_set_custom_rule(
+    void *handle,
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides) {
+    if (!handle) return 0;
+    STRepRuleSpec rule{};
+    if (!unpackRuleSpec(joints6, suspect2, inverted, angles5, combine_mode, rule_allowed_sides, rule)) {
+        return 0;
+    }
+    return st_rep_set_custom_rule(static_cast<STRepCounter *>(handle), &rule) ? 1 : 0;
 }
 
 ST_FFI_API void st_ffi_rep_destroy(void *handle) {

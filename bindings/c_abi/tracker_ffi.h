@@ -103,6 +103,46 @@ ST_FFI_API void *st_ffi_rep_create(
     double min_rep_duration,
     uint32_t min_dwell_frames,
     uint32_t allowed_sides);
+// Flat declarative custom rule arguments:
+// joints6:  [6] uint32: [leftA, leftB, leftC, rightA, rightB, rightC] (use 19 / ST_JOINT_COUNT to disable a side)
+// suspect2: [2] uint32: [leftSuspectMask, rightSuspectMask]
+// angles5:  [5] double: [readyAngleDeg, enterApproachDeg (NaN=mid), peakAngleDeg, exitPeakDeg (NaN=mid), minRomDeg]
+// combine_mode: 0=min, 1=mean, 2=max
+ST_FFI_API int32_t st_ffi_rep_validate_rule(
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides);
+ST_FFI_API int32_t st_ffi_rep_rule_for_activity(
+    int32_t activity_kind,
+    uint32_t *out_joints6,
+    uint32_t *out_suspect2,
+    int32_t *out_inverted,
+    double *out_angles5,
+    int32_t *out_combine_mode,
+    uint32_t *out_rule_allowed_sides);
+ST_FFI_API void *st_ffi_rep_create_custom(
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides,
+    double max_gap,
+    double max_occlusion_duration,
+    double min_rep_duration,
+    uint32_t min_dwell_frames,
+    uint32_t allowed_sides);
+ST_FFI_API int32_t st_ffi_rep_set_custom_rule(
+    void *handle,
+    const uint32_t *joints6,
+    const uint32_t *suspect2,
+    int32_t inverted,
+    const double *angles5,
+    int32_t combine_mode,
+    uint32_t rule_allowed_sides);
 ST_FFI_API void st_ffi_rep_destroy(void *handle);
 ST_FFI_API void st_ffi_rep_reset(void *handle);
 ST_FFI_API void st_ffi_rep_set_activity(void *handle, int32_t activity_kind);

@@ -1,0 +1,16 @@
+{
+  "name": "pull_up",
+  "description": "Pull-up / chin-up tracked via bilateral elbow flexion with occlusion protection.",
+  "leftTriplet": ["leftShoulder", "leftElbow", "leftWrist"],
+  "rightTriplet": ["rightShoulder", "rightElbow", "rightWrist"],
+  "leftSuspectJoints": ["leftElbow"],
+  "rightSuspectJoints": ["rightElbow"],
+  "inverted": false,
+  "readyAngleDeg": 145,
+  "enterApproachDeg": 120,
+  "peakAngleDeg": 75,
+  "exitPeakDeg": 100,
+  "minRomDeg": 45,
+  "combineMode": "min",
+  "allowedSides": ["left", "right"]
+}

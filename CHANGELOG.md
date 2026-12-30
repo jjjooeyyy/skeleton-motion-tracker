@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Added declarative **Custom Motion Rule Engine** (`STRepRuleSpec`, `st_rep_validate_rule`, `st_rep_rule_for_activity`, `st_rep_init_custom`, `st_rep_set_custom_rule`) to zero-dependency C++17 `RepCounter`, Swift SDK (`JointTriplet`, `CustomRepRule: Codable`, presets `.pullUp`/`.deadlift`/`.lateralRaise`/`.sitUp`), ABI-safe FFI (`bindings/c_abi/tracker_ffi.*`), Python (`RepRuleSpec.from_json`, `RepCounter.from_rule`), and WebAssembly/npm (`validateRepRule`, `repRuleForActivity`, `RepCounter.fromRule`). Shipped 4 JSON rule examples in `Examples/MotionRules/` (`pull_up.json`, `deadlift.json`, `lateral_raise.json`, `sit_up.json`), all running on the same occlusion-aware (`suspectBends`) state machine while preserving 100% backward compatibility with `v0.2.0`. `TrackerCore.cpp`, `TrackerCore.h`, `STLock`, `ActivityDetector.cpp` thresholds, and the 15% overlap threshold are unchanged.
+
 ## [0.2.0] - 2026-12-30
 
 First formal semantic release combining the zero-dependency C++17 core, Swift Package, Python & WebAssembly cross-platform bindings, 6-exercise automatic activity detection, occlusion-aware repetition counting, static interactive demo, and 6-job CI.
