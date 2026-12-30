@@ -1,5 +1,7 @@
 # Skeleton Motion Tracker
 
+[![CI](https://github.com/jjjooeyyy/skeleton-motion-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/jjjooeyyy/skeleton-motion-tracker/actions/workflows/ci.yml)
+
 Zero-dependency **C++17** single-subject 2D keypoint tracker with a native **Swift Package**, honest occlusion / suspect-bend reliability flags, and a **6/6 real-clip verified** automatic exercise detector & static interactive demo.
 
 [0.1.0 candidate](CHANGELOG.md) · [MIT License](LICENSE) · [Interactive Demo](docs/demo/index.html) · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Validation](docs/VALIDATION.md)

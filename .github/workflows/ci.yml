@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp:
+    name: C++17 Core (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+
+  swift:
+    name: Swift & Apple SDK (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build C++17 core
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+      - name: Run CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Run SwiftPM test suite
+        run: swift test
+      - name: Evaluate TrackerEval fixtures
+        run: swift test --package-path Tools/TrackerEval
+      - name: Run QuickStart example
+        run: swift run --package-path Examples/QuickStart QuickStart
+      - name: Compile iOS SDK
+        run: xcodebuild -scheme SkeletonMotionTracker -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/TrackerIOS" CODE_SIGNING_ALLOWED=NO build
+
+  web-demo:
+    name: Web & Static Demo (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax checks (JS & Python)
+        run: |
+          for f in Tools/TrackerWeb/*.js Tools/TrackerWeb/*.cjs; do
+            node --check "$f"
+          done
+          python3 -m py_compile Tools/TrackerWeb/server.py
+      - name: Run activity regression tests
+        run: node Tools/TrackerWeb/activity-test.cjs
+      - name: Verify static docs/demo sync
+        run: |
+          sh Tools/TrackerWeb/export-demo.sh
+          git diff --exit-code docs/demo
+      - name: Install Playwright Chromium (ephemeral)
+        run: |
+          mkdir -p /tmp/pw
+          npm --prefix /tmp/pw install --no-save playwright
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+      - name: Run TrackerWeb Playwright smoke test
+        run: |
+          python3 Tools/TrackerWeb/server.py &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/demo >/dev/null; then
+              break
+            fi
+            sleep 0.2
+          done
+          curl -fsS http://127.0.0.1:8765/demo >/dev/null
+          NODE_PATH=/tmp/pw/node_modules node Tools/TrackerWeb/demo-smoke.cjs
+      - name: Run static docs/demo Playwright smoke test
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory docs/demo &
+          STATIC_PID=$!
+          trap 'kill "$STATIC_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/ >/dev/null; then
+              break
+            fi
+            sleep 0.2
+          done
+          curl -fsS http://127.0.0.1:8000/ >/dev/null
+          NODE_PATH=/tmp/pw/node_modules node Tools/TrackerWeb/static-demo-smoke.cjs
