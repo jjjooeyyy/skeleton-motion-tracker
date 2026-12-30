@@ -1,7 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 project(SkeletonMotionTracker LANGUAGES CXX)
 
-add_library(tracker-core STATIC Sources/TrackerCore/TrackerCore.cpp)
+add_library(tracker-core STATIC
+    Sources/TrackerCore/TrackerCore.cpp
+    Sources/TrackerCore/ActivityDetector.cpp
+)
 target_include_directories(tracker-core PUBLIC Sources/TrackerCore/include)
 target_compile_features(tracker-core PUBLIC cxx_std_17)
 
@@ -15,3 +18,8 @@ add_test(NAME tracker-replay
 add_executable(tracker-synthetic Tests/SyntheticBaseline.cpp)
 target_link_libraries(tracker-synthetic PRIVATE tracker-core)
 add_test(NAME tracker-synthetic COMMAND tracker-synthetic)
+
+add_executable(tracker-activity Tests/ActivityDetector.cpp)
+target_link_libraries(tracker-activity PRIVATE tracker-core)
+add_test(NAME tracker-activity
+         COMMAND tracker-activity "${CMAKE_CURRENT_SOURCE_DIR}/Tools/TrackerWeb")

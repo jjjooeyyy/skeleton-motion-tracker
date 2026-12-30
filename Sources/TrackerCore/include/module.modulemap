@@ -1,0 +1,5 @@
+module TrackerCore {
+    header "TrackerCore.h"
+    header "ActivityDetector.h"
+    export *
+}

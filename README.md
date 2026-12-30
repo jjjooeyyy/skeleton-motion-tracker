@@ -17,8 +17,8 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 
 | Component | Path | Purpose |
 |---|---|---|
-| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock, C ABI (`TrackerCore.h`), replay CLI (`CMakeLists.txt`). |
-| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
+| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), replay CLI (`CMakeLists.txt`). |
+| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
 | Static Interactive Demo | [`docs/demo/`](docs/demo/index.html) | Zero-backend 6/6 real-clip skeleton playback, auto activity detection, `suspectBends` gaps, drag-to-simulate angles. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
 
@@ -52,6 +52,27 @@ swift test --package-path Tools/TrackerEval
 ```
 
 Use one tracker per stream. Call either `track` or the legacy `select` once per tick; both advance the same state. The C entry point for diagnostics is `st_select_detailed`.
+
+### Streaming Activity Detection (Swift & C++)
+
+Keep one `ActivityDetector` per `SubjectTracker` stream to classify squats, push-ups, bicep curls, lunges, shoulder presses, and jumping jacks over a sliding window (default 5.0 s; resets on lock loss, lock change, resize, or gaps > 150 ms; never relaxes `suspectBends` occlusion rules):
+
+```swift
+var activity = ActivityDetector()
+let result = tracker.track(detections, requiring: [.shoulder, .hip], crop: crop, interior: interior, at: now)
+let verdict = activity.update(result, interior: interior)
+// verdict.kind (.squat, .pushUp, .bicepCurl, .lunge, .shoulderPress, .jumpingJack, or .unknown)
+// verdict.sides ([.left, .right]), verdict.activeJoints
+```
+
+From C / C++17 (`Sources/TrackerCore/include/ActivityDetector.h`):
+
+```cpp
+STActivityStream stream;
+st_activity_stream_init(&stream, nullptr); // 5.0s sliding window, 0.15s max gap
+STActivityResult verdict = st_activity_stream_update(&stream, &sample, acquired);
+// Or classify a recorded clip in batch: st_activity_classify(samples, count);
+```
 
 ### C++17 Build, Replay & All Local Tests
 
