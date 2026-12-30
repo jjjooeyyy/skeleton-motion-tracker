@@ -3,10 +3,11 @@ import SkeletonMotionTracker
 import TrackerCore
 
 enum ExerciseProfile: String {
-    case squat, pushUp, bicepCurl
+    case squat, pushUp, bicepCurl, auto
 
     var required: [Landmark] {
         switch self {
+        case .auto: [.shoulder, .hip]
         case .squat: [.shoulder, .hip, .knee]
         case .pushUp: [.shoulder, .elbow, .wrist, .hip, .ankle]
         case .bicepCurl: [.shoulder, .elbow, .wrist]
@@ -267,7 +268,7 @@ enum Measurer {
                                               y: joint.y, confidence: Double(joint.confidence),
                                               visible: st_sample_is_visible(sample, regions.interior)))
                 }
-                if options.exercise == .pushUp {
+                if options.exercise == .pushUp || options.exercise == .auto {
                     for elbow in [1, 7] where overlappingEndpoints(joints, elbow, tracked.width, tracked.height) {
                         suspect |= 1 << elbow
                     }

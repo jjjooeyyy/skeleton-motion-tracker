@@ -17,20 +17,20 @@
 <div class="row"><button id="play" disabled>▶ 播放</button><output id="clock">0.00 / 0.00 秒</output>
 <label><input id="bones" type="checkbox" checked> 骨架</label></div>
 <input type="range" id="seek" min="0" max="1" step="0.001" value="0" disabled aria-label="影片時間軸">
-<div class="row"><strong id="curve">手肘角度</strong><span class="left">● 左側</span><span class="right">● 右側</span></div>
+<div class="row"><strong id="curve">關節角度</strong><span class="left">● 左側</span><span class="right">● 右側</span></div>
 <canvas id="plot" width="1200" height="150" aria-label="關節角度隨影片時間變化，空白代表未知"></canvas>
 </section>
 <aside>
 <input id="file" type="file" accept=".mp4,.mov" hidden>
 <button id="replace">選擇影片</button>
 <p id="name">未選擇影片</p>
-<label>運動項目<select id="sport"><option value="pushUp">掌上壓</option><option value="squat">深蹲</option><option value="bicepCurl">彎舉</option></select></label>
+<label>分析模式<select id="sport"><option value="auto">自動辨識</option><option value="pushUp">掌上壓</option><option value="squat">深蹲</option><option value="bicepCurl">彎舉</option></select></label>
 <div class="row"><label>開始（秒）<input id="start" type="number" min="0" step="0.01" value="0" disabled></label>
 <label>結束（秒）<input id="end" type="number" min="0" step="0.01" value="0" disabled></label></div>
 <button id="run" disabled>分析所選片段</button>
 <progress hidden></progress><p role="status">只在本機分析。每次最多分析 60 秒。</p>
-<hr><h2 id="joint">手肘角度</h2>
+<hr><strong id="activity">等待分析</strong><h2 id="joint">關節角度</h2>
 <div class="row"><div class="left">左側<b id="l">未知</b></div><div class="right">右側<b id="r">未知</b></div></div>
 <p id="stats">分析後可查看追蹤幀數及角度範圍。</p>
 <small>角度按平面影像估算。關節缺失、可疑或未鎖定人物時顯示「未知」。</small>
-</aside></main><script src="/app.js"></script></html>
+</aside></main><script src="/activity.js"></script><script src="/app.js"></script></html>

@@ -2,20 +2,12 @@
 const $ = id => document.getElementById(id)
 const svg = $('pose').ownerSVGElement
 const sides = [
-  {key:'r', knee:10, color:'#ffa975', handle:$('right')},
-  {key:'l', knee:4, color:'#72f0da', handle:$('left')}
+  {key:'r', base:6, color:'#ffa975', handle:$('right')},
+  {key:'l', base:0, color:'#72f0da', handle:$('left')}
 ]
-const initial = 135
-let frames, frame = initial, animation = 0, drag
+let initial, fps, active
+let frames, frame, animation = 0, drag
 const edits = new Map()
-
-function angle(points, i) {
-  const [x,y] = points[i]
-  const direction = ([a,b]) => Math.atan2(b-y,a-x)
-  const a = points[i-1], b = points[i+1]
-  if ([a,b].some(([u,v]) => u === x && v === y)) return null
-  return Math.round(Math.acos(Math.cos(direction(a)-direction(b))) * 180 / Math.PI)
-}
 
 function line(points, color, width, extra='') {
   return `<polyline points="${points.join(' ')}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`
@@ -30,11 +22,15 @@ function draw() {
   const points = raw.map((p,i) => edits.get(i) || p)
   const parts = []
   const neck = points[0].map((v,i) => (v+points[6][i])/2)
+  const dx = (points[3][0]+points[9][0])/2-neck[0]
+  const dy = (points[3][1]+points[9][1])/2-neck[1]
+  const length = Math.hypot(dx,dy) || 1
+  const ux = dx/length, uy = dy/length
   // Head is a schematic icon anchored to the shoulders, not a face detection.
-  parts.push(dot([neck[0],neck[1]-48],30,'#c1d7e9','#314c65'))
+  parts.push(dot([neck[0]-48*ux,neck[1]-48*uy],30,'#c1d7e9','#314c65'))
   parts.push(line([points[0],points[6]],'#afc6dc',8),line([points[3],points[9]],'#afc6dc',8))
-  for (const {key,knee:i,color,handle} of sides) {
-    const base = i-4
+  for (const {key,base,joint:i,color,handle,enabled} of active) {
+
     if ($('trail').checked) {
       for (const joint of [i,i-1,base+2]) {
         parts.push(line(frames.slice(0,frame+1).map(f => f[joint]),color,5,'opacity=".32"'))
@@ -43,20 +39,21 @@ function draw() {
     if (edits.has(i)) parts.push(line(raw.slice(i-1,i+2),'white',4,'stroke-dasharray="9 10"'))
     parts.push(line([2,1,0,3,4,5].map(j => points[base+j]),color,10))
     for (const p of points.slice(base,base+6)) parts.push(dot(p,9,color))
+    if (!enabled) continue
     const [x,y] = points[i]
     handle.setAttribute('cx',x)
     handle.setAttribute('cy',y)
     parts.push(dot(points[i],26,color,color+'33'),dot(points[i],10,color,'white'))
-    const degrees = angle(points,i)
+    const degrees = jointAngle(points,i)
     $(key).textContent = degrees == null ? '未知' : degrees+'°'
-    $(key+'Ref').textContent = edits.has(i) ? '原本 '+angle(raw,i)+'°' : ''
+    $(key+'Ref').textContent = edits.has(i) ? '原本 '+jointAngle(raw,i)+'°' : ''
   }
   $('pose').innerHTML = parts.join('')
   $('mode').textContent = edits.size ? '模擬 · 虛線為原位' : '實片追蹤'
   $('mode').classList.toggle('edit',!!edits.size)
   $('seek').value = frame
-  $('cursor').setAttribute('x',frame*4)
-  $('time').textContent = (frame/25).toFixed(2)+' / 8.96s'
+  $('cursor').setAttribute('x',896*frame/(frames.length-1))
+  $('time').textContent = (frame/fps).toFixed(2)+' / '+((frames.length-1)/fps).toFixed(2)+'s'
 }
 
 function pause() {
@@ -74,16 +71,39 @@ function seek(index) {
 
 function move(i,x,y) {
   pause()
-  edits.set(i,[Math.max(365,Math.min(915,x)),Math.max(265,Math.min(645,y))])
+  edits.set(i,[Math.max(365,Math.min(915,x)),Math.max(55,Math.min(645,y))])
   draw()
 }
 
-function setup(data) {
-  frames = data
-  $('chart').innerHTML = sides.map(({knee,color}) =>
-    line(frames.map((f,j) => [4*j,4+(180-angle(f,knee))*.55]),color,3)
+function setup(data, rate) {
+  fps = rate
+  const result = identify(data.map((points,i) => ({points,time:i/fps,lock:1})))
+  if (result.kind === 'unknown') {
+    $('activity').textContent = '未能辨識'
+    return
+  }
+  const squat = result.kind === 'squat'
+  $('activity').textContent = '自動辨識 · '+(squat ? '深蹲' : '掌上壓')
+  // Fit the full clip with a uniform scale only after classification.
+  const points = data.flat()
+  const xs = points.map(p=>p[0]), ys = points.map(p=>p[1])
+  const cx = (Math.min(...xs)+Math.max(...xs))/2
+  const bottom = Math.max(...ys)
+  const scale = Math.min(462/(Math.max(...xs)-Math.min(...xs)),570/(bottom-Math.min(...ys)))
+  frames = data.map(f=>f.map(([x,y])=>[640+(x-cx)*scale,625+(y-bottom)*scale]))
+  initial = frame = Math.floor(frames.length*.6)
+  $('seek').max = frames.length-1
+  active = sides.map(side=>({...side,joint:side.base+(squat?4:1),enabled:result.sides.has(side.base)}))
+  $('chart').innerHTML = active.filter(s=>s.enabled).map(({joint,color}) =>
+    line(frames.map((f,j) => [896*j/(frames.length-1),4+(180-jointAngle(f,joint))*.55]),color,3)
   ).join('')+'<rect id="cursor" width="2" height="80" fill="white"/>'
-  for (const {handle,knee} of sides) {
+  for (const {handle,joint,key,enabled} of active) {
+    const label = (key==='r'?'右':'左')+(squat?'膝':'肘')
+    $(key+'Label').textContent = label
+    handle.setAttribute('aria-label',label+'，用方向鍵移動')
+    handle.setAttribute('visibility',enabled?'visible':'hidden')
+    handle.setAttribute('tabindex',enabled?'0':'-1')
+    if (!enabled) continue
     handle.onpointerdown = e => {
       if (drag || e.button !== 0) return
       pause()
@@ -93,7 +113,7 @@ function setup(data) {
     handle.onpointermove = e => {
       if (drag !== e.pointerId) return
       const p = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
-      move(knee,p.x,p.y)
+      move(joint,p.x,p.y)
     }
     handle.onlostpointercapture = e => {
       if (drag === e.pointerId) drag = null
@@ -102,8 +122,8 @@ function setup(data) {
       const delta = {ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[e.key]
       if (!delta) return
       e.preventDefault()
-      const [x,y] = edits.get(knee) || frames[frame][knee]
-      move(knee,x+delta[0],y+delta[1])
+      const [x,y] = edits.get(joint) || frames[frame][joint]
+      move(joint,x+delta[0],y+delta[1])
     }
   }
   $('trail').onchange = draw
@@ -112,10 +132,10 @@ function setup(data) {
   $('play').onclick = () => {
     if (animation) return pause()
     seek(frame === frames.length-1 ? 0 : frame)
-    const start = performance.now()-frame*40
+    const start = performance.now()-frame*1000/fps
     $('play').textContent = 'Ⅱ 暫停'
     function tick(now) {
-      const index = Math.max(0,Math.floor((now-start)/40))
+      const index = Math.max(0,Math.floor((now-start)*fps/1000))
       if (index >= frames.length-1) { pause(); seek(frames.length-1); return }
       if (index !== frame) seek(index)
       animation = requestAnimationFrame(tick)
@@ -126,6 +146,34 @@ function setup(data) {
   $('play').disabled = $('seek').disabled = false
 }
 
-fetch('/squat.json').then(response => response.json()).then(setup).catch(() => {
-  $('mode').textContent = '載入失敗，請重新整理'
-})
+const clips = [['/squat.json',25],['/second.json',30]]
+async function loadClip(index) {
+  pause()
+  edits.clear()
+  drag = null
+  $('activity').textContent = '辨識中…'
+  $('mode').textContent = ''
+  $('pose').replaceChildren()
+  $('chart').replaceChildren()
+  $('time').textContent = ''
+  for (const {key,handle} of sides) {
+    handle.setAttribute('visibility','hidden')
+    handle.blur()
+    $(key).textContent = '未知'
+    $(key+'Ref').textContent = $(key+'Label').textContent = ''
+  }
+  for (const id of ['next','play','reset','seek','trail']) $(id).disabled = true
+  $('trail').checked = true
+  $('seek').value = 0
+  const [url,rate] = clips[index]
+  try {
+    const response = await fetch(url)
+    setup(await response.json(),rate)
+    if (!$('play').disabled) $('reset').disabled = $('trail').disabled = false
+  } catch {
+    $('activity').textContent = '載入失敗'
+  }
+  $('next').disabled = false
+  $('next').onclick = () => loadClip((index+1)%clips.length)
+}
+loadClip(0)

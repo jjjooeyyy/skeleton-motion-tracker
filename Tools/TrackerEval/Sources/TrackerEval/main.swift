@@ -27,7 +27,7 @@ detect options
   --duration <seconds> length of the processed window, measured from --start
 
 measure options
-  --exercise <name>    squat (default), pushUp or bicepCurl
+  --exercise <name>    squat (default), pushUp, bicepCurl or auto
   --sidecar <json>     detection sidecar written by detect (default: <fixture>.json)
   --json <path>        write the metrics as JSON
   --stream <path>      write the locked subject joint stream as JSON
@@ -117,7 +117,7 @@ func measureOptions(_ arguments: Arguments) throws -> MeasureOptions {
     var options = MeasureOptions()
     if let name = arguments.value("exercise") {
         guard let exercise = ExerciseProfile(rawValue: name) else {
-            throw DetectorError("--exercise expects squat, pushUp or bicepCurl")
+            throw DetectorError("--exercise expects squat, pushUp, bicepCurl or auto")
         }
         options.exercise = exercise
     }

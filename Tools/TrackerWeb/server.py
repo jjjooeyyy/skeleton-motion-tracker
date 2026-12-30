@@ -13,6 +13,7 @@ SLOT = threading.Lock()
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
          "/style.css": ("style.css", "text/css"), "/demo": ("demo.html", "text/html"),
          "/demo.js": ("demo.js", "text/javascript"), "/demo.css": ("demo.css", "text/css"),
+         "/activity.js": ("activity.js", "text/javascript"), "/second.json": ("second.json", "application/json"),
          "/squat.json": ("squat.json", "application/json")}
 
 
@@ -55,9 +56,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"")
         try:
             size = int(h.get("Content-Length", "0"))
-            exercise = h.get("X-Exercise")
+            exercise = h.get("X-Exercise", "auto")
             start, end = float(h.get("X-Start", "")), float(h.get("X-End", ""))
-            if (exercise not in ("pushUp", "squat", "bicepCurl")
+            if (exercise not in ("auto", "pushUp", "squat", "bicepCurl")
                     or not 0 <= start < end <= start + 60 or not 16 <= size <= 512 * 1024**2):
                 raise ValueError
         except ValueError:

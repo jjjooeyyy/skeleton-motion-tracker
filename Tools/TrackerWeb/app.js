@@ -16,11 +16,23 @@ function measure(row, base) {
 }
 
 function prepare(data) {
-  const base = $('sport').value === 'squat' ? 4 : 1
   for (const row of data) {
     row.points = []
     for (const p of row.joints) if (p.visible) row.points[p.id] = p
-    row.angles = [measure(row,base),measure(row,base+6)]
+  }
+  const auto = $('sport').value === 'auto'
+  const result = auto ? identify(data.map(row => ({
+    time:row.now, lock:row.lock,
+    points:row.points.map(p => [p.x*row.width,p.y*row.height]),
+    suspect:row.joints.filter(p => row.suspectBends.includes(p.name)).map(p => p.id)
+  }))) : {kind:$('sport').value}
+  const name = {squat:'深蹲',pushUp:'掌上壓',bicepCurl:'彎舉'}[result.kind]
+  $('activity').textContent = name ? (auto ? '自動辨識 · ' : '手動 · ')+name : '未能辨識'
+  const knee = result.kind === 'squat'
+  if (name) $('curve').textContent = $('joint').textContent = knee ? '膝關節角度' : '手肘角度'
+  for (const row of data) {
+    row.angles = [0,6].map(side => !name || (auto && !result.sides.has(side))
+      ? null : measure(row,side+(knee ? 4 : 1)))
   }
   return data
 }
@@ -101,7 +113,8 @@ function reset(message) {
   replay = false
   statusLine.textContent = message
   $('stats').textContent = '分析後可查看追蹤幀數及角度範圍。'
-  $('joint').textContent = $('curve').textContent = $('sport').value === 'squat' ? '膝關節角度' : '手肘角度'
+  $('joint').textContent = $('curve').textContent = '關節角度'
+  $('activity').textContent = busy ? '辨識中…' : '等待分析'
   controls()
   draw()
 }

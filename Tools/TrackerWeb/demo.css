@@ -32,3 +32,4 @@ input,label{accent-color:#72f0da;cursor:pointer}
   #time{font-size:12px}header{font-size:12px}
   #scene svg{height:clamp(335px,49vh,490px)}
 }
+#activity{margin:12px auto 8px 0}#next{font-size:14px;flex-shrink:0}

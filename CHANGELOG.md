@@ -2,6 +2,7 @@
 
 ## 0.1.0 candidate (unreleased)
 
+- TrackerWeb now recognizes squats and push-ups from tracked motion by default, with an unknown result and optional manual profiles.
 - Added a local interactive squat replay at `/demo` with draggable knees, simulated angles and tracked motion trails.
 - Added standalone push-up, squat and curl demos with cached skeleton-only SVG reports.
 - Switched the squat demo to a standing overhead-kettlebell-squat clip whose right
