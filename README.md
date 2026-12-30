@@ -300,8 +300,10 @@ The identity proxy uses the torso only when its previous diagonal is at least 4%
 `Tools/TrackerWeb/squat.json` 取自過頭壺鈴深蹲追蹤快取第 150–374 幀（從 0 起計，25 fps）。
 掌上壓用 `Tools/TrackerWeb/second.json`，取自壺鈴掌上壓第 67–88 幀（30 fps）。
 開合跳用 `Tools/TrackerWeb/third.json`，取自開合跳及波比跳混合片第 53–83 幀（約 29.97 fps）。
-三段實片每幀按關節 ID 0–11 排列，座標為各自原片像素，保留兩位小數。
-二頭肌彎舉、弓步蹲、肩推示例由 `poses.js` 生成，畫面標示「合成骨架」。
+弓步蹲用 `Tools/TrackerWeb/fourth.json`，取自 DVIDS #551832 公有領域實片第 130–219 幀（約 29.97 fps）。
+肩推用 `Tools/TrackerWeb/fifth.json`，取自 DVIDS #692514 公有領域實片第 125–264 幀（30 fps）。
+五段實片每幀按關節 ID 0–11 排列，座標為各自原片像素，保留兩位小數。
+二頭肌彎舉示例由 `poses.js` 生成，畫面標示「合成骨架」。
 頭部圓圈按肩膊位置繪製。拖動只模擬平面幾何，無人體活動幅度限制。
 已有 Playwright 嘅環境可執行 `node Tools/TrackerWeb/demo-smoke.cjs` 測試互動。
 
@@ -317,8 +319,9 @@ The identity proxy uses the torso only when its previous diagonal is at least 4%
 無足夠證據或兩種動作都符合時顯示「未能辨識」。請切短至單一動作再分析。
 每段只顯示一個結果。混合片可能只辨識到其中一項。其他相似姿勢、鏡頭傾斜或遮擋仍可能誤判。
 正面雙手彎舉可按雙腕連續同步升高辨識，起止兩端都要有可靠肘角。中途可疑角度仍顯示未知。
-深蹲、掌上壓、開合跳及彎舉有實片通過。彎舉通過樣本係 CDC 原片 46–59 秒裁切單人畫面，
-36–46 秒近鏡缺少髖點，仍未能辨識。肩推實片未通過，弓步蹲未有實片驗證。規則測試用
+深蹲、掌上壓、開合跳、彎舉、弓步蹲及肩推六種動作均已通過實片驗證（Tracker 核心同 15% 門檻未改）。
+彎舉通過樣本係 CDC 原片 46–59 秒裁切單人畫面，36–46 秒近鏡缺少髖點，仍未能辨識；
+弓步蹲及肩推分別以 DVIDS #551832 與 #692514 全身公有領域實片通過。規則測試用
 `node Tools/TrackerWeb/activity-test.cjs`。
 
 ### 本機影片分析
