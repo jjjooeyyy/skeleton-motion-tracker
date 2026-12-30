@@ -19,8 +19,8 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 
 | Component | Path | Purpose |
 |---|---|---|
-| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), replay CLI (`CMakeLists.txt`). |
-| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
+| C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), occlusion-aware rep counter (`RepCounter.h`), replay CLI (`CMakeLists.txt`). |
+| Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `RepCounter`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
 | Static Interactive Demo | [`docs/demo/`](docs/demo/index.html) | Zero-backend 6/6 real-clip skeleton playback, auto activity detection, `suspectBends` gaps, drag-to-simulate angles. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
 
@@ -74,6 +74,26 @@ STActivityStream stream;
 st_activity_stream_init(&stream, nullptr); // 5.0s sliding window, 0.15s max gap
 STActivityResult verdict = st_activity_stream_update(&stream, &sample, acquired);
 // Or classify a recorded clip in batch: st_activity_classify(samples, count);
+```
+
+### Occlusion-Aware Rep Counting (Swift & C++)
+
+Pair `RepCounter` with `SubjectTracker` (and optionally `ActivityDetector`) to count repetitions across all 6 supported exercises while refusing `suspectBends` false angles, falling back to the clean visible side during single-side occlusion, holding state across brief full occlusions (≤ 0.5 s), and aborting unfinished partial reps on prolonged occlusion or lock loss:
+
+```swift
+var reps = RepCounter() // or RepCounter(activity: .squat)
+let result = tracker.track(detections, requiring: [.shoulder, .hip, .knee, .ankle], crop: crop, interior: interior, at: now)
+let verdict = activity.update(result, interior: interior)
+let state = reps.update(result, interior: interior, activity: verdict.kind)
+// state.reps, state.phase, state.activeAngleDeg (nil when occluded), state.isOccluded, state.justCompletedRep
+```
+
+From C / C++17 (`Sources/TrackerCore/include/RepCounter.h`):
+
+```cpp
+STRepCounter counter;
+st_rep_init(&counter, ST_ACTIVITY_SQUAT, nullptr); // 0.50s occlusion hold, 3 dwell frames
+STRepState state = st_rep_update(&counter, &sample, acquired);
 ```
 
 ### C++17 Build, Replay & All Local Tests
