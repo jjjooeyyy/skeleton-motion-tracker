@@ -43,9 +43,56 @@ function identify(samples) {
       finish()
     }
   }
+  if (!hits.has('bicepCurl') && bilateralCurl(samples)) {
+    add('bicepCurl',0)
+    add('bicepCurl',6)
+  }
   if (hits.size !== 1) return {kind:'unknown',sides:new Set()}
   const [kind,sides] = hits.entries().next().value
   return {kind,sides}
+}
+
+// In front view, a forearm pointing at the camera can briefly lose its
+// projected bend. Track both wrist paths independently of that angle.
+// Only clean bilateral bends may establish either end of the movement.
+function bilateralCurl(samples) {
+  let last, start, extended = 0, middle = 0, flexed = 0
+  for (const sample of samples) {
+    const {points,time,lock} = sample
+    const arms = [0,6].map(base=>{
+      const [s,e,w,h] = points.slice(base,base+4)
+      if (!s || !e || !w || !h) return
+      const scale = h[1]-s[1]
+      if (scale<=0 || Math.abs(s[0]-h[0])>.4*scale ||
+          Math.abs(w[0]-s[0])>.45*scale || e[1]-s[1]<.32*scale ||
+          Math.abs(e[0]-s[0])>.4*scale) return
+      return {depth:(w[1]-s[1])/scale,angle:observation(sample,base,'arms')?.angle}
+    })
+    if (lock==null || arms.some(a=>!a || a.depth<-.15 || a.depth>1.4) ||
+        Math.abs(arms[0].depth-arms[1].depth)>.22) {
+      last = null
+      continue
+    }
+    const depth = (arms[0].depth+arms[1].depth)/2
+    if (!last || lock!==last.lock || time<=last.time || time-last.time>.1 ||
+        Math.abs(depth-last.depth)>.18) {
+      extended = middle = flexed = 0
+      start = time
+    }
+    last = {time,lock,depth}
+    if (middle>=4 && depth<.25 && arms.every(a=>a.angle<85)) {
+      if (++flexed>=10 && time-start>=.3) return true
+    } else {
+      flexed = 0
+      if (depth>.8 && arms.every(a=>a.angle>145)) {
+        extended++
+        middle = 0
+      } else if (extended>=10 && depth>=.3 && depth<=.75) {
+        middle++
+      } else if (extended<10) extended = 0
+    }
+  }
+  return false
 }
 
 function observation({points:p,time,lock,suspect=[]},base,signal) {

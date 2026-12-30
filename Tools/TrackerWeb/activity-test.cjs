@@ -30,4 +30,17 @@ unknown(press.slice(0,31)) // single lift into overhead stance
 unknown(curl.concat(press))
 unknown(jack.map(v=>({...v,points:v.points.map((p,i)=>i%6===5?jack[0].points[i]:p)})))
 unknown(jack.map(v=>({...v,points:v.points.map((p,i)=>i%6<3?jack[0].points[i]:p)})))
+// Front view with unreliable elbow angles only during the wrist crossing.
+const front = Array.from({length:40},(_,i)=>{
+  const depth = Math.max(.1,Math.min(1,1-(i-12)*.06))
+  return {time:i/30,lock:1,suspect:i>=14 && i<=25?[1,7]:[],
+    points:[1,-1].flatMap(d=>[[30*d,0],[35*d,50],[40*d,100*depth],[25*d,100],null,null])}
+})
+assert.equal(identify(front).kind,'bicepCurl')
+unknown(front.map(s=>({...s,suspect:[1,7]})))
+unknown(front.map((s,i)=>({...s,lock:i<20?1:2})))
+unknown(front.map((s,i)=>i===20?{...s,points:[]}:s))
+unknown(front.map(s=>({...s,points:s.points.map((p,j)=>j===8?[40,100]:p)})))
+unknown(front.slice(0,13).concat(front.slice(27)))
+unknown(front.concat(press))
 console.log('activity PASS')

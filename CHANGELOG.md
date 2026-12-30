@@ -2,7 +2,7 @@
 
 ## 0.1.0 candidate (unreleased)
 
-- TrackerWeb automatically recognizes squats, push-ups, jumping jacks, curls, lunges and shoulder presses. The last three have synthetic demo coverage only. Insufficient or conflicting evidence returns unknown.
+- TrackerWeb automatically recognizes squats, push-ups, jumping jacks, curls, lunges and shoulder presses. Front-view bilateral curls can use continuous wrist travel with reliable elbow angles at both ends. Lunges and shoulder presses have only passed synthetic tests. Insufficient or conflicting evidence returns unknown.
 - Added a local interactive squat replay at `/demo` with draggable knees, simulated angles and tracked motion trails.
 - Added standalone push-up, squat and curl demos with cached skeleton-only SVG reports.
 - Switched the squat demo to a standing overhead-kettlebell-squat clip whose right
