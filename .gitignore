@@ -3,3 +3,10 @@ build/
 tracker-eval-out/
 research/
 __pycache__/
+*.pyc
+bindings/python/build/
+bindings/python/dist/
+bindings/python/*.egg-info/
+bindings/python/skeleton_motion_tracker/_libtracker_core_ffi.*
+bindings/wasm/dist/
+bindings/wasm/node_modules/

@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(SkeletonMotionTracker LANGUAGES CXX)
 
+option(TRACKER_BUILD_SHARED "Build shared tracker_core_ffi library for Python/C FFI" OFF)
+
 add_library(tracker-core STATIC
     Sources/TrackerCore/TrackerCore.cpp
     Sources/TrackerCore/ActivityDetector.cpp
@@ -8,6 +10,15 @@ add_library(tracker-core STATIC
 )
 target_include_directories(tracker-core PUBLIC Sources/TrackerCore/include)
 target_compile_features(tracker-core PUBLIC cxx_std_17)
+
+if(TRACKER_BUILD_SHARED)
+    set_target_properties(tracker-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(tracker-core-ffi SHARED bindings/c_abi/tracker_ffi.cpp)
+    target_include_directories(tracker-core-ffi PUBLIC bindings/c_abi)
+    target_link_libraries(tracker-core-ffi PRIVATE tracker-core)
+    target_compile_features(tracker-core-ffi PUBLIC cxx_std_17)
+    set_target_properties(tracker-core-ffi PROPERTIES OUTPUT_NAME tracker_core_ffi)
+endif()
 
 add_executable(tracker-replay Tests/Replay.cpp)
 target_link_libraries(tracker-replay PRIVATE tracker-core)

@@ -21,6 +21,8 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 |---|---|---|
 | C++17 Core (`TrackerCore`) | [`Sources/TrackerCore`](Sources/TrackerCore) | Zero-dependency subject lock (`TrackerCore.h`), streaming & batch 6-exercise activity detector (`ActivityDetector.h`), occlusion-aware rep counter (`RepCounter.h`), replay CLI (`CMakeLists.txt`). |
 | Swift SDK (`SkeletonMotionTracker`) | [`Sources/SkeletonMotionTracker`](Sources/SkeletonMotionTracker) | Typed joints, `SubjectTracker`, `ActivityDetector`, `RepCounter`, `DisplaySmoother`, `PoseQualityAnalyzer`, optional Core ML wrist TCN. |
+| Python Binding (`pip`) | [`bindings/python`](bindings/python/README.md) | Zero-runtime-dependency `ctypes` package wrapping the C++17 FFI (`SubjectTracker`, `ActivityDetector`, `RepCounter`) for YOLO-Pose / MediaPipe / MMPose workflows. |
+| WebAssembly / npm Binding | [`bindings/wasm`](bindings/wasm/README.md) | Single-file ESM + TypeScript WebAssembly wrapper (`loadTrackerCore`) compiling the same C++17 core for browsers, Web Workers, and Node.js. |
 | Static Interactive Demo | [`docs/demo/`](docs/demo/index.html) | Zero-backend 6/6 real-clip skeleton playback, auto activity detection, `suspectBends` gaps, drag-to-simulate angles. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
 
@@ -94,6 +96,32 @@ From C / C++17 (`Sources/TrackerCore/include/RepCounter.h`):
 STRepCounter counter;
 st_rep_init(&counter, ST_ACTIVITY_SQUAT, nullptr); // 0.50s occlusion hold, 3 dwell frames
 STRepState state = st_rep_update(&counter, &sample, acquired);
+```
+
+### Python Package (`pip`, zero runtime dependencies)
+
+Install directly from a checkout (`pip install --no-build-isolation ./bindings/python`) or build the shared C++17 FFI library with `cmake -DTRACKER_BUILD_SHARED=ON`. See [`bindings/python/README.md`](bindings/python/README.md).
+
+```python
+from skeleton_motion_tracker import SubjectTracker, ActivityDetector, RepCounter, Region, Landmark
+
+with SubjectTracker() as tracker, ActivityDetector() as activity, RepCounter() as reps:
+    track = tracker.track([frame], requiring=[Landmark.SHOULDER, Landmark.HIP], crop=crop, interior=interior, now=t)
+    verdict = activity.update(track)
+    state = reps.update(track, activity=verdict.kind)  # reps, phase, is_occluded, active_angle_deg
+```
+
+### WebAssembly / npm (`ESM + TypeScript`)
+
+Build with Emscripten (`sh bindings/wasm/build.sh`) for browsers, Web Workers, and Node.js ≥ 18. See [`bindings/wasm/README.md`](bindings/wasm/README.md).
+
+```js
+import { loadTrackerCore, Landmark } from "skeleton-motion-tracker";
+
+const { SubjectTracker, ActivityDetector, RepCounter } = await loadTrackerCore();
+const tracker = new SubjectTracker(), activity = new ActivityDetector(), reps = new RepCounter();
+const track = tracker.track([frame], { requiring: [Landmark.SHOULDER, Landmark.HIP], crop, interior, now: t });
+const state = reps.update(track, { activity: activity.update(track).kind });
 ```
 
 ### C++17 Build, Replay & All Local Tests

@@ -1,0 +1,43 @@
+{
+  "name": "skeleton-motion-tracker",
+  "version": "0.1.0",
+  "description": "WebAssembly bindings for Skeleton Motion Tracker (C++17 single-subject 2D keypoint tracker, 6-exercise auto activity detector, and occlusion-aware rep counter).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.mjs",
+  "module": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "dist/tracker_core.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "sh ./build.sh",
+    "test": "node ./test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "wasm",
+    "webassembly",
+    "pose-estimation",
+    "skeleton-tracking",
+    "fitness",
+    "rep-counter",
+    "mediapipe"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jjjooeyyy/skeleton-motion-tracker.git",
+    "directory": "bindings/wasm"
+  }
+}

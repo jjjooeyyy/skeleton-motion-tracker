@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "skeleton-motion-tracker"
+version = "0.1.0"
+description = "Zero-dependency C++17 single-subject 2D keypoint tracker, 6-exercise activity detector, and occlusion-aware rep counter."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+authors = [{name = "jjjooeyyy"}]
+keywords = ["pose-estimation", "skeleton-tracking", "computer-vision", "fitness", "rep-counter"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+
+[project.urls]
+Homepage = "https://github.com/jjjooeyyy/skeleton-motion-tracker"
+Repository = "https://github.com/jjjooeyyy/skeleton-motion-tracker"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["skeleton_motion_tracker*"]

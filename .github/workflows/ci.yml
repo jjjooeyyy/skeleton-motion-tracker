@@ -93,3 +93,51 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8000/ >/dev/null
           NODE_PATH=/tmp/pw/node_modules node Tools/TrackerWeb/static-demo-smoke.cjs
+
+  python:
+    name: Python Binding (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build shared C++17 FFI library (CMake)
+        run: |
+          cmake -S . -B build -DTRACKER_BUILD_SHARED=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target tracker-core-ffi
+      - name: Run Python unit tests against CMake shared library
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            LIB_PATH="$PWD/build/libtracker_core_ffi.dylib"
+          else
+            LIB_PATH="$PWD/build/libtracker_core_ffi.so"
+          fi
+          SKELETON_TRACKER_LIB="$LIB_PATH" PYTHONPATH="$PWD/bindings/python" python3 -m unittest discover -s bindings/python/tests -v
+      - name: Verify pip install build and standalone tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/smt-venv"
+          "$RUNNER_TEMP/smt-venv/bin/pip" install --upgrade pip setuptools wheel
+          "$RUNNER_TEMP/smt-venv/bin/pip" install --no-build-isolation --no-deps ./bindings/python
+          rm -rf build
+          "$RUNNER_TEMP/smt-venv/bin/python" -m unittest discover -s bindings/python/tests -v
+
+  wasm:
+    name: WebAssembly & npm (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: mymindstorm/setup-emsdk@v14
+      - name: Build single-file ESM WebAssembly bundle
+        run: sh bindings/wasm/build.sh
+      - name: Run WebAssembly Node test suite (6/6 real clips + occlusion + pipeline)
+        run: |
+          node --check bindings/wasm/index.mjs
+          node --check bindings/wasm/test.mjs
+          node bindings/wasm/test.mjs
