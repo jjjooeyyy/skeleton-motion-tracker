@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Published live GitHub Pages showcase under `docs/`: added landing portal `docs/index.html`, pre-rendered zero-CDN Cross-Sport Kinematics SVG report `docs/showcase.html`, and live GitHub Pages links in `README.md`.
+
 ## [0.3.0] - 2026-12-31
 
 General-purpose motion engine upgrade extending the zero-dependency C++17 core, Swift SDK, Python binding, and WebAssembly binding beyond the 6 built-in exercises with declarative custom motion rules, sport-agnostic kinematics, and cross-sport showcase pipelines.

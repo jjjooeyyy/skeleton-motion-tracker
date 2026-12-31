@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skeleton Motion Tracker · Live Demos &amp; Showcases</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:auto;max-width:980px;padding:0 5vw 48px;background:#091522;color:#ecf4ff;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang HK",sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 0;border-bottom:1px solid #2b4157;font-size:14px;color:#9fb4cc}
+  a{color:#83f2df;text-decoration:none}
+  a:hover{text-decoration:underline}
+  .hero{padding:36px 0 24px}
+  .eyebrow{display:inline-block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:4px 10px;border-radius:999px;border:1px solid #2e4964;background:#102337;color:#83f2df;margin-bottom:14px}
+  h1{margin:0 0 12px;font-size:clamp(28px,4.5vw,44px);line-height:1.15;letter-spacing:-.02em}
+  .lead{margin:0;max-width:720px;color:#b7cbe0;font-size:clamp(15px,1.9vw,18px)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:20px;margin:28px 0}
+  .card{display:flex;flex-direction:column;justify-content:space-between;padding:24px;border:1px solid #344d68;border-radius:16px;background:radial-gradient(ellipse at top right,#17314a,#112338)}
+  .card h2{margin:0 0 10px;font-size:21px}
+  .card p{margin:0 0 16px;color:#b1c5da;font-size:14.5px}
+  .pills{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}
+  .pills span{font-size:12px;padding:3px 10px;border:1px solid #2e4964;border-radius:999px;color:#b7cbe0;background:#0d1e30}
+  .btn{display:inline-block;text-align:center;padding:11px 18px;border-radius:10px;font-weight:600;font-size:15px}
+  .btn-primary{background:#72f0da;color:#08202c}
+  .btn-secondary{border:1px solid #526b84;color:#ecf4ff;background:#0d1e30}
+  .btn:hover{text-decoration:none;filter:brightness(1.06)}
+  .specs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0 28px}
+  .spec{padding:14px 16px;border:1px solid #253b52;border-radius:12px;background:#0d1c2e}
+  .spec strong{display:block;font-size:15px;color:#ecf4ff;margin-bottom:4px}
+  .spec span{font-size:13px;color:#9fb4cc}
+  footer{padding-top:20px;border-top:1px solid #22364c;font-size:13px;color:#8fa6bf;display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px}
+</style>
+</head>
+<body>
+  <header>
+    <strong>Skeleton Motion Tracker</strong>
+    <nav>
+      <a href="https://github.com/jjjooeyyy/skeleton-motion-tracker/releases/tag/v0.3.0">v0.3.0</a>
+      &nbsp;·&nbsp;
+      <a href="https://github.com/jjjooeyyy/skeleton-motion-tracker">GitHub Repo</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="eyebrow">C++17 · Swift · Python · WebAssembly</span>
+      <h1>Honest 2D Skeleton Tracking, Activity Detection &amp; Kinematics</h1>
+      <p class="lead">Zero-dependency C++17 single-subject pose tracking with occlusion-aware <code>suspectBends</code> flags, 6/6 real-clip automatic exercise recognition, declarative custom JSON rep rules, and sport-agnostic kinematics — 100% offline with zero backend.</p>
+    </section>
+
+    <section class="grid" aria-label="Live Demos">
+      <article class="card">
+        <div>
+          <h2>6/6 Real-Clip Interactive Demo</h2>
+          <p>Explore 6 real-clip skeleton replays (squat, push-up, bicep curl, lunge, shoulder press, jumping jack) detected automatically with zero manual picker. Drag any joint handle to simulate angles and scrub real <code>suspectBends</code> occlusion gaps honestly marked <strong>未知</strong>.</p>
+          <div class="pills">
+            <span>6/6 Real Clips</span>
+            <span>Auto Activity Detection</span>
+            <span>Drag-to-Simulate</span>
+            <span>Honest Occlusion Gaps</span>
+          </div>
+        </div>
+        <a class="btn btn-primary" href="./demo/">Launch Interactive Demo →</a>
+      </article>
+
+      <article class="card">
+        <div>
+          <h2>Cross-Sport Kinematics Showcase</h2>
+          <p>Self-contained SVG report generated directly from the Python binding running the same C++17 engine across non-fitness sports: multi-person basketball jump shots (flight height &amp; release velocity), 60 fps golf swings (CoM weight shift &amp; impact speed), and barbell deadlift path tracking with a custom JSON rule.</p>
+          <div class="pills">
+            <span>Basketball Jump Shot</span>
+            <span>60 fps Golf Swing</span>
+            <span>Barbell Deadlift JSON Rule</span>
+            <span>Zero-CDN SVG</span>
+          </div>
+        </div>
+        <a class="btn btn-secondary" href="./showcase.html">Open Cross-Sport Report →</a>
+      </article>
+    </section>
+
+    <section class="specs" aria-label="Platform highlights">
+      <div class="spec">
+        <strong>Zero-Dependency C++17</strong>
+        <span>Standard library only, no heap allocation in streaming classifiers &amp; kinematics.</span>
+      </div>
+      <div class="spec">
+        <strong>Detector-Agnostic</strong>
+        <span>Plug in Apple Vision, RTMPose, YOLO-Pose (COCO-17), MediaPipe (33), or MoveNet.</span>
+      </div>
+      <div class="spec">
+        <strong>No Phantom Reps</strong>
+        <span><code>suspectBends</code> flags foreshortened limbs so occluded frames never fake counts.</span>
+      </div>
+      <div class="spec">
+        <strong>Cross-Platform Bindings</strong>
+        <span>Native SwiftPM SDK, zero-dep Python (<code>pip</code>), and single-file WebAssembly (<code>npm</code>).</span>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>MIT License · 100% static GitHub Pages showcase (2D skeleton coordinates only, no video uploaded).</span>
+    <span><a href="https://github.com/jjjooeyyy/skeleton-motion-tracker">github.com/jjjooeyyy/skeleton-motion-tracker</a></span>
+  </footer>
+</body>
+</html>

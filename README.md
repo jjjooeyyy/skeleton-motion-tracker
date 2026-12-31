@@ -4,7 +4,7 @@
 
 Zero-dependency **C++17** single-subject 2D keypoint tracker with a native **Swift Package**, honest occlusion / suspect-bend reliability flags, and a **6/6 real-clip verified** automatic exercise detector & static interactive demo.
 
-[v0.3.0](CHANGELOG.md) · [MIT License](LICENSE) · [Interactive Demo](docs/demo/index.html) · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Validation](docs/VALIDATION.md)
+[v0.3.0](CHANGELOG.md) · [MIT License](LICENSE) · **[Live Interactive Demo](https://jjjooeyyy.github.io/skeleton-motion-tracker/demo/)** · **[Cross-Sport Showcase](https://jjjooeyyy.github.io/skeleton-motion-tracker/showcase.html)** · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Validation](docs/VALIDATION.md)
 
 ## Why Skeleton Motion Tracker?
 
@@ -27,18 +27,21 @@ Raw 2D pose detectors (Apple Vision, MediaPipe, RTMPose, MoveNet) emit unordered
 | Cross-Sport Showcases & Adapters | [`Examples/SportsShowcase`](Examples/SportsShowcase/README.md) | Offline Python examples for basketball jump shots, 60 fps golf swings, barbell deadlift path + custom JSON rule, SVG/HTML visual dashboard, and YOLO-Pose / MediaPipe / Apple Vision adapters. |
 | Local Replay & Evaluation Tools | [`Tools/TrackerWeb`](Tools/TrackerWeb), [`Tools/TrackerEval`](Tools/TrackerEval) | macOS local video analyzer (`server.py`) and AVFoundation + Apple Vision benchmark CLI. |
 
-## Interactive Demo (Static / GitHub Pages Ready)
+## Interactive Demo & Live Showcases (GitHub Pages)
 
-[`docs/demo/index.html`](docs/demo/index.html) is a **100% static** interactive demo with zero backend dependencies and no video files shipped (2D skeleton coordinates only).
+Try the engine directly in your browser with zero installation — 100% static, zero backend, and no video files shipped (2D skeleton coordinates only):
+
+- **Live Portal**: [https://jjjooeyyy.github.io/skeleton-motion-tracker/](https://jjjooeyyy.github.io/skeleton-motion-tracker/)
+- **Live 6/6 Real-Clip Interactive Demo**: [https://jjjooeyyy.github.io/skeleton-motion-tracker/demo/](https://jjjooeyyy.github.io/skeleton-motion-tracker/demo/)
+- **Live Cross-Sport Kinematics Showcase**: [https://jjjooeyyy.github.io/skeleton-motion-tracker/showcase.html](https://jjjooeyyy.github.io/skeleton-motion-tracker/showcase.html)
 
 - **Local static preview** (any OS with Python 3):
 
   ```sh
-  python3 -m http.server 8000 --directory docs/demo
-  # Open http://127.0.0.1:8000/
+  python3 -m http.server 8000 --directory docs
+  # Open http://127.0.0.1:8000/ (or /demo/ and /showcase.html)
   ```
 
-- **GitHub Pages deployment**: in repository **Settings → Pages**, set Source to **Deploy from a branch** (`main`, folder `/docs`), then visit `<pages-url>/demo/`.
 - **Re-sync static assets** after editing `Tools/TrackerWeb/`:
 
   ```sh
