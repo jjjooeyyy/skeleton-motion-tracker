@@ -60,4 +60,4 @@ __all__ = [
     "loss_grace",
 ]
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

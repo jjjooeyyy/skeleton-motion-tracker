@@ -4,7 +4,7 @@
 
 Zero-dependency **C++17** single-subject 2D keypoint tracker with a native **Swift Package**, honest occlusion / suspect-bend reliability flags, and a **6/6 real-clip verified** automatic exercise detector & static interactive demo.
 
-[v0.2.0](CHANGELOG.md) · [MIT License](LICENSE) · [Interactive Demo](docs/demo/index.html) · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Validation](docs/VALIDATION.md)
+[v0.3.0](CHANGELOG.md) · [MIT License](LICENSE) · [Interactive Demo](docs/demo/index.html) · [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Validation](docs/VALIDATION.md)
 
 ## Why Skeleton Motion Tracker?
 
@@ -53,7 +53,7 @@ Add the package to your `Package.swift` (macOS 11+ / iOS 14+):
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/jjjooeyyy/skeleton-motion-tracker.git", from: "0.2.0")
+    .package(url: "https://github.com/jjjooeyyy/skeleton-motion-tracker.git", from: "0.3.0")
 ]
 ```
 

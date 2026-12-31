@@ -1,6 +1,6 @@
 {
   "name": "skeleton-motion-tracker",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "WebAssembly bindings for Skeleton Motion Tracker (C++17 single-subject 2D keypoint tracker, 6-exercise auto activity detector, and occlusion-aware rep counter).",
   "license": "MIT",
   "type": "module",

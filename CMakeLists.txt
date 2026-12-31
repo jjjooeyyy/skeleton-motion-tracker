@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(SkeletonMotionTracker VERSION 0.2.0 LANGUAGES CXX)
+project(SkeletonMotionTracker VERSION 0.3.0 LANGUAGES CXX)
 
 option(TRACKER_BUILD_SHARED "Build shared tracker_core_ffi library for Python/C FFI" OFF)
 
